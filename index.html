@@ -127,6 +127,14 @@
   </fieldset>
 
   <fieldset>
+    <legend>Beat cue</legend>
+    <label><span>Tremolo when close <span class="tip" tabindex="0" data-tip="Adds a deliberate volume wobble (tremolo LFO) when the pointer is near the line. The wobble slows as the pitches converge and stops when they match, like natural acoustic beating, but at the same rate in every register and even when the notes don&#39;t overlap.">?</span></span><input id="beatCue" type="checkbox"></label>
+    <label><span>Rate <span class="tip" tabindex="0" data-tip="Wobbles per second for each semitone of difference. E.g. 6 Hz/st: a half step apart wobbles 6 times a second, a quarter tone apart 3 times.">?</span></span><span class="row"><input id="beatRate" type="range" min="1" max="20" step="0.5" value="6"><output id="beatRateOut"></output></span></label>
+    <label><span>Window <span class="tip" tabindex="0" data-tip="How close (in semitones) the pitches must be before the tremolo starts. It fades in as they get closer.">?</span></span><span class="row"><input id="beatWindow" type="range" min="0.25" max="12" step="0.25" value="2"><output id="beatWindowOut"></output></span></label>
+    <label><span>Depth <span class="tip" tabindex="0" data-tip="How strong the wobble is at its strongest. 100% = volume dips all the way to silence.">?</span></span><span class="row"><input id="beatDepth" type="range" min="0" max="1" step="0.05" value="0.8"><output id="beatDepthOut"></output></span></label>
+  </fieldset>
+
+  <fieldset>
     <legend>Line voice</legend>
     <label><span>On</span><input id="lineOn" type="checkbox" checked></label>
     <label><span>Volume</span><span class="row"><input id="lineVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="lineVolOut"></output></span></label>
@@ -201,12 +209,16 @@ function makeVoice(wave) {
   osc.start();
   return { osc, gain };
 }
-let master;
+let master, trem, lfo, lfoDepth;
 function initAudio() {
   ac = new (window.AudioContext || window.webkitAudioContext)();
   master = ac.createGain(); master.gain.value = 0.3;
   const comp = ac.createDynamicsCompressor();
-  master.connect(comp).connect(ac.destination);
+  // Tremolo: an LFO added onto trem.gain, so gain swings between 1 - depth and 1.
+  trem = ac.createGain();
+  lfo = ac.createOscillator(); lfoDepth = ac.createGain(); lfoDepth.gain.value = 0;
+  lfo.connect(lfoDepth).connect(trem.gain); lfo.start();
+  master.connect(trem).connect(comp).connect(ac.destination);
   voices.line = makeVoice($('lineWave').value);
   voices.mouse = makeVoice($('mouseWave').value);
 }
@@ -259,6 +271,24 @@ function scheduler() {
     nextBeatTime += beat;
     beatIndex++;
   }
+}
+
+// Beat cue: tremolo whose rate is proportional to the semitone distance.
+function beatCue() {
+  const dSemi = Math.abs(voiceMidi('mouse') - voiceMidi('line'));
+  const win = +$('beatWindow').value;
+  const active = $('beatCue').checked && state.running && $('lineOn').checked && mouseAudible() && dSemi < win;
+  const rate = dSemi * +$('beatRate').value;
+  // Stronger the closer you are; fade out below 0.5 Hz so the LFO never freezes mid-dip at unison.
+  const depth = active ? +$('beatDepth').value * (1 - dSemi / win) * Math.min(1, rate / 0.5) : 0;
+  return { active, rate, depth };
+}
+function updateBeatCue() {
+  if (!ac) return;
+  const { rate, depth } = beatCue(), t = ac.currentTime;
+  lfo.frequency.setTargetAtTime(rate, t, 0.03);
+  lfoDepth.gain.setTargetAtTime(depth / 2, t, 0.03);
+  trem.gain.setTargetAtTime(1 - depth / 2, t, 0.03);
 }
 
 function silenceAll() {
@@ -361,9 +391,13 @@ function draw() {
     const mm = yToMidi(state.mouseY), d = mm - lm;
     html += `<div><span class="sw" style="background:${colMouse}"></span>Pointer: ${midiName(mm)} · ${midiToFreq(mm).toFixed(1)} Hz</div>`;
     html += `<div style="color:${muted}">Difference: ${d >= 0 ? '+' : ''}${d.toFixed(2)} semitones</div>`;
+    html += `<div style="color:${muted}">Acoustic beating: ${Math.abs(midiToFreq(mm) - midiToFreq(lm)).toFixed(1)} Hz</div>`;
+    const cue = beatCue();
+    if (cue.active) html += `<div style="color:${muted}">Tremolo cue: ${cue.rate.toFixed(1)} Hz</div>`;
   }
   $('readout').innerHTML = html;
 
+  updateBeatCue();
   requestAnimationFrame(draw);
 }
 
@@ -400,6 +434,7 @@ function bindOutputs() {
     bpm: v => `${v} bpm`, noteLen: v => `${Math.round(v * 100)}%`, glide: v => `${v} ms`,
     lineVol: v => Math.round(v * 100) + '%', mouseVol: v => Math.round(v * 100) + '%',
     lo: v => midiName(+v), hi: v => midiName(+v),
+    beatRate: v => `${v} Hz/st`, beatWindow: v => `${v} st`, beatDepth: v => Math.round(v * 100) + '%',
   };
   for (const [id, f] of Object.entries(fmt)) {
     const upd = () => { $(id + 'Out').textContent = f($(id).value); };
