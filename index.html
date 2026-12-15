@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relative Pitch</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --fg: #1d1d1f; --muted: #6b6b70;
+    --grid: rgba(0,0,0,0.06); --grid-c: rgba(0,0,0,0.16); --border: #ddd;
+    --line: #d9480f; --mouse: #1c7ed6; --accent: #1d1d1f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141416; --panel: #1e1e22; --fg: #ececf0; --muted: #9a9aa3;
+      --grid: rgba(255,255,255,0.05); --grid-c: rgba(255,255,255,0.15); --border: #333;
+      --line: #ff8a4c; --mouse: #5cb3ff; --accent: #ececf0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; height: 100vh; overflow: hidden;
+  }
+  #stage { flex: 1; position: relative; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #readout {
+    position: absolute; left: 12px; top: 12px; pointer-events: none;
+    font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--panel) 85%, transparent);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; line-height: 1.6;
+  }
+  #readout .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+  #startOverlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  #startOverlay span {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; color: var(--muted);
+  }
+  aside {
+    width: 280px; flex-shrink: 0; overflow-y: auto; background: var(--panel);
+    border-left: 1px solid var(--border); padding: 16px;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 14px; }
+  fieldset { border: none; border-top: 1px solid var(--border); margin: 0; padding: 12px 0 8px; }
+  legend { font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 6px 0 0; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  label > span:first-child { flex-shrink: 0; }
+  input[type=range] { width: 120px; }
+  select, input[type=number] { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
+  input[type=number] { width: 64px; }
+  output { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 44px; text-align: right; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 6px; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--fg); padding: 6px 10px;
+  }
+  button.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); width: 100%; padding: 8px; font-weight: 600; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .tip {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--border);
+    font-size: 10px; font-weight: 600; color: var(--muted); cursor: help; vertical-align: 1px;
+  }
+  .tip:hover, .tip:focus { color: var(--fg); border-color: var(--muted); outline: none; }
+  #tooltip {
+    position: fixed; z-index: 10; max-width: 240px; pointer-events: none;
+    background: var(--fg); color: var(--bg); font-size: 12px; line-height: 1.4;
+    padding: 6px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.2);
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 700px) {
+    body { flex-direction: column; height: auto; min-height: 100vh; overflow: auto; }
+    #stage { height: 65vh; flex: none; }
+    aside { width: 100%; border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="readout"></div>
+  <div id="startOverlay"><span>Press <b>Start sound</b> (or Space) to begin</span></div>
+</div>
+
+<aside>
+  <h1>Relative Pitch</h1>
+  <p class="hint">Height = pitch. The <span style="color:var(--line)">line</span> plays its pitch; your <span style="color:var(--mouse)">pointer</span> plays another. Drag the line to move it.</p>
+
+  <button id="toggle" class="primary">Start sound</button>
+
+  <fieldset>
+    <legend>Playback</legend>
+    <label><span>Mode <span class="tip" tabindex="0" data-tip="Continuous: both pitches sound all the time and follow changes immediately. With tempo: pitches play as separate notes on a steady beat.">?</span></span>
+      <select id="mode">
+        <option value="continuous">Continuous</option>
+        <option value="tempo">With tempo</option>
+      </select>
+    </label>
+    <div id="tempoOpts">
+      <label><span>Tempo <span class="tip" tabindex="0" data-tip="Beats per minute. One note event happens per beat.">?</span></span><span class="row"><input id="bpm" type="range" min="30" max="240" value="90"><output id="bpmOut"></output></span></label>
+      <label><span>Pattern <span class="tip" tabindex="0" data-tip="Which voices play on each beat. Together: both at once. Alternate: line, then pointer, then line… Line on beat 1: a reference line note, then three pointer notes.">?</span></span>
+        <select id="pattern">
+          <option value="together">Together</option>
+          <option value="alternate">Alternate (line, pointer)</option>
+          <option value="lineFirst">Line on beat 1, pointer 2–4</option>
+        </select>
+      </label>
+      <label><span>Note length <span class="tip" tabindex="0" data-tip="How much of each beat the note lasts. 100% = notes connect; lower = short, separated notes.">?</span></span><span class="row"><input id="noteLen" type="range" min="0.1" max="1" step="0.05" value="0.6"><output id="noteLenOut"></output></span></label>
+    </div>
+    <label id="glideRow"><span>Glide <span class="tip" tabindex="0" data-tip="Also called portamento. How long the pitch takes to slide to its new value when you move. 0 ms = jumps instantly; larger = smooth swoops between pitches.">?</span></span><span class="row"><input id="glide" type="range" min="0" max="300" step="5" value="20"><output id="glideOut"></output></span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pitch</legend>
+    <label><span>Lowest note <span class="tip" tabindex="0" data-tip="Pitch at the bottom of the screen, as a MIDI note number (60 = middle C, 69 = A 440 Hz).">?</span></span><span class="row"><input id="lo" type="number" min="0" max="126" value="48"><output id="loOut"></output></span></label>
+    <label><span>Highest note <span class="tip" tabindex="0" data-tip="Pitch at the top of the screen, as a MIDI note number (60 = middle C, 69 = A 440 Hz).">?</span></span><span class="row"><input id="hi" type="number" min="1" max="127" value="84"><output id="hiOut"></output></span></label>
+    <label><span>Snap to semitones <span class="tip" tabindex="0" data-tip="Round pitches to the nearest piano key instead of letting them vary continuously.">?</span></span><input id="snap" type="checkbox"></label>
+    <label><span>Show note grid <span class="tip" tabindex="0" data-tip="Draw a faint line at every semitone, with C lines darker.">?</span></span><input id="grid" type="checkbox" checked></label>
+    <div class="buttons">
+      <button id="randomLine">Random line height</button>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Line voice</legend>
+    <label><span>On</span><input id="lineOn" type="checkbox" checked></label>
+    <label><span>Volume</span><span class="row"><input id="lineVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="lineVolOut"></output></span></label>
+    <label><span>Wave <span class="tip" tabindex="0" data-tip="Oscillator shape, i.e. timbre. Sine is pure; triangle is soft; square and sawtooth are buzzy and bright. Giving the two voices different waves makes them easier to tell apart.">?</span></span>
+      <select id="lineWave"><option>sine</option><option selected>triangle</option><option>square</option><option>sawtooth</option></select>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pointer voice</legend>
+    <label><span>On</span><input id="mouseOn" type="checkbox" checked></label>
+    <label><span>Sound when <span class="tip" tabindex="0" data-tip="When the pointer voice plays: only while hovering over the canvas, only while the mouse button / finger is down, or always at the last pointer position.">?</span></span>
+      <select id="mouseWhen">
+        <option value="hover">Hovering canvas</option>
+        <option value="press">Button pressed</option>
+        <option value="always">Always (last position)</option>
+      </select>
+    </label>
+    <label><span>Volume</span><span class="row"><input id="mouseVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="mouseVolOut"></output></span></label>
+    <label><span>Wave <span class="tip" tabindex="0" data-tip="Oscillator shape, i.e. timbre. Sine is pure; triangle is soft; square and sawtooth are buzzy and bright. Giving the two voices different waves makes them easier to tell apart.">?</span></span>
+      <select id="mouseWave"><option selected>sine</option><option>triangle</option><option>square</option><option>sawtooth</option></select>
+    </label>
+  </fieldset>
+
+  <p class="hint">Keys: Space = start/stop, R = random line, T = toggle mode.</p>
+</aside>
+
+<div id="tooltip" class="hidden"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const NOTE_NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+
+// ---- State ----
+const state = {
+  lineY: 0.5,          // normalized 0 (top) .. 1 (bottom)
+  mouseY: null,        // normalized, null if never seen
+  mouseX: null,
+  hovering: false,
+  pressed: false,
+  draggingLine: false,
+  running: false,
+};
+
+// ---- Pitch mapping ----
+const opt = () => ({
+  lo: Math.min(+$('lo').value, +$('hi').value - 1),
+  hi: Math.max(+$('hi').value, +$('lo').value + 1),
+  snap: $('snap').checked,
+});
+function yToMidi(y) {
+  const { lo, hi, snap } = opt();
+  const m = hi + (lo - hi) * y;
+  return snap ? Math.round(m) : m;
+}
+function midiToY(m) { const { lo, hi } = opt(); return (hi - m) / (hi - lo); }
+const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+function midiName(m) {
+  const r = Math.round(m), cents = Math.round((m - r) * 100);
+  const name = NOTE_NAMES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1);
+  return cents ? `${name} ${cents > 0 ? '+' : ''}${cents}¢` : name;
+}
+
+// ---- Audio ----
+let ac = null;
+const voices = {};
+function makeVoice(wave) {
+  const osc = ac.createOscillator(), gain = ac.createGain();
+  osc.type = wave; gain.gain.value = 0;
+  osc.connect(gain).connect(master);
+  osc.start();
+  return { osc, gain };
+}
+let master;
+function initAudio() {
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  master = ac.createGain(); master.gain.value = 0.3;
+  const comp = ac.createDynamicsCompressor();
+  master.connect(comp).connect(ac.destination);
+  voices.line = makeVoice($('lineWave').value);
+  voices.mouse = makeVoice($('mouseWave').value);
+}
+
+function mouseAudible() {
+  if (!$('mouseOn').checked || state.mouseY === null) return false;
+  const w = $('mouseWhen').value;
+  return w === 'always' || (w === 'hover' && state.hovering) || (w === 'press' && state.pressed);
+}
+const voiceVol = v => v === 'line'
+  ? ($('lineOn').checked ? +$('lineVol').value : 0)
+  : (mouseAudible() ? +$('mouseVol').value : 0);
+const voiceMidi = v => yToMidi(v === 'line' ? state.lineY : (state.mouseY ?? 0.5));
+
+// Continuous mode: track targets live.
+function updateContinuous() {
+  if (!ac || !state.running || $('mode').value !== 'continuous') return;
+  const t = ac.currentTime, glide = +$('glide').value / 1000 / 3 + 0.001;
+  for (const v of ['line', 'mouse']) {
+    voices[v].osc.frequency.setTargetAtTime(midiToFreq(voiceMidi(v)), t, glide);
+    voices[v].gain.gain.setTargetAtTime(voiceVol(v), t, 0.015);
+  }
+}
+
+// Tempo mode: lookahead scheduler.
+let nextBeatTime = 0, beatIndex = 0, schedTimer = null;
+const flashes = []; // {voice, start, end} for visual feedback
+function voicesForBeat(i) {
+  switch ($('pattern').value) {
+    case 'alternate': return i % 2 === 0 ? ['line'] : ['mouse'];
+    case 'lineFirst': return i % 4 === 0 ? ['line'] : ['mouse'];
+    default: return ['line', 'mouse'];
+  }
+}
+function scheduler() {
+  const beat = 60 / +$('bpm').value;
+  while (nextBeatTime < ac.currentTime + 0.1) {
+    const dur = beat * +$('noteLen').value;
+    for (const v of voicesForBeat(beatIndex)) {
+      const vol = voiceVol(v);
+      if (vol <= 0) continue;
+      const { osc, gain } = voices[v];
+      osc.frequency.setValueAtTime(midiToFreq(voiceMidi(v)), nextBeatTime);
+      gain.gain.setValueAtTime(0, nextBeatTime);
+      gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
+      gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
+      gain.gain.linearRampToValueAtTime(0, nextBeatTime + dur);
+      flashes.push({ voice: v, start: nextBeatTime, end: nextBeatTime + dur });
+    }
+    nextBeatTime += beat;
+    beatIndex++;
+  }
+}
+
+function silenceAll() {
+  if (!ac) return;
+  const t = ac.currentTime;
+  for (const v of Object.values(voices)) {
+    v.gain.gain.cancelScheduledValues(t);
+    v.osc.frequency.cancelScheduledValues(t);
+    v.gain.gain.setTargetAtTime(0, t, 0.01);
+  }
+}
+
+function applyMode() {
+  clearInterval(schedTimer); schedTimer = null;
+  silenceAll();
+  flashes.length = 0;
+  const tempo = $('mode').value === 'tempo';
+  $('tempoOpts').classList.toggle('hidden', !tempo);
+  $('glideRow').classList.toggle('hidden', tempo);
+  if (!state.running) return;
+  if (tempo) {
+    nextBeatTime = ac.currentTime + 0.05; beatIndex = 0;
+    schedTimer = setInterval(scheduler, 25);
+    scheduler();
+  } else {
+    updateContinuous();
+  }
+}
+
+async function toggleRunning() {
+  if (!ac) initAudio();
+  if (ac.state === 'suspended') await ac.resume();
+  state.running = !state.running;
+  $('toggle').textContent = state.running ? 'Stop sound' : 'Start sound';
+  $('startOverlay').classList.toggle('hidden', state.running);
+  applyMode();
+}
+
+// ---- Drawing ----
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const r = canvas.getBoundingClientRect();
+  W = r.width; H = r.height;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+}
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function flashLevel(voice) {
+  if (!ac || $('mode').value !== 'tempo' || !state.running) return 1;
+  const t = ac.currentTime;
+  while (flashes.length && flashes[0].end < t - 1) flashes.shift();
+  return flashes.some(f => f.voice === voice && f.start <= t && t <= f.end) ? 1 : 0.35;
+}
+
+function draw() {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const { lo, hi } = opt();
+  const colLine = css('--line'), colMouse = css('--mouse'), muted = css('--muted');
+
+  if ($('grid').checked) {
+    g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
+    const step = H / (hi - lo);
+    for (let m = Math.ceil(lo); m <= hi; m++) {
+      const y = midiToY(m) * H, isC = m % 12 === 0;
+      g.strokeStyle = isC ? css('--grid-c') : css('--grid');
+      g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, Math.round(y) + 0.5); g.lineTo(W, Math.round(y) + 0.5); g.stroke();
+      if (isC || step > 14) {
+        g.fillStyle = muted; g.textAlign = 'right';
+        g.fillText(midiName(m), W - 6, y - (y < 8 ? -6 : 0));
+      }
+    }
+  }
+
+  // The line
+  const ly = midiToY(yToMidi(state.lineY)) * H;
+  g.globalAlpha = $('lineOn').checked ? flashLevel('line') : 0.25;
+  g.strokeStyle = colLine; g.lineWidth = state.draggingLine ? 5 : 3;
+  g.beginPath(); g.moveTo(W * 0.1, ly); g.lineTo(W * 0.9, ly); g.stroke();
+  g.globalAlpha = 1;
+
+  // Pointer
+  if (state.mouseY !== null) {
+    const my = midiToY(yToMidi(state.mouseY)) * H;
+    const on = mouseAudible();
+    g.globalAlpha = on ? flashLevel('mouse') : 0.25;
+    g.strokeStyle = colMouse; g.lineWidth = 1.5; g.setLineDash([6, 5]);
+    g.beginPath(); g.moveTo(0, my); g.lineTo(W, my); g.stroke(); g.setLineDash([]);
+    g.fillStyle = colMouse;
+    g.beginPath(); g.arc(state.mouseX * W, my, 6, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+  }
+
+  // Readout
+  const lm = yToMidi(state.lineY);
+  let html = `<div><span class="sw" style="background:${colLine}"></span>Line: ${midiName(lm)} · ${midiToFreq(lm).toFixed(1)} Hz</div>`;
+  if (state.mouseY !== null) {
+    const mm = yToMidi(state.mouseY), d = mm - lm;
+    html += `<div><span class="sw" style="background:${colMouse}"></span>Pointer: ${midiName(mm)} · ${midiToFreq(mm).toFixed(1)} Hz</div>`;
+    html += `<div style="color:${muted}">Difference: ${d >= 0 ? '+' : ''}${d.toFixed(2)} semitones</div>`;
+  }
+  $('readout').innerHTML = html;
+
+  requestAnimationFrame(draw);
+}
+
+// ---- Pointer interaction ----
+function setPointer(e) {
+  const r = canvas.getBoundingClientRect();
+  state.mouseX = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  state.mouseY = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+}
+canvas.addEventListener('pointermove', e => {
+  setPointer(e); state.hovering = true;
+  if (state.draggingLine) state.lineY = state.mouseY;
+  const nearLine = Math.abs(state.mouseY - state.lineY) * H < 8;
+  canvas.style.cursor = state.draggingLine || nearLine ? 'ns-resize' : 'crosshair';
+  updateContinuous();
+});
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  setPointer(e); state.hovering = true; state.pressed = true;
+  if (Math.abs(state.mouseY - state.lineY) * H < 8) state.draggingLine = true;
+  updateContinuous();
+});
+const release = () => { state.pressed = false; state.draggingLine = false; updateContinuous(); };
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', e => {
+  if (e.pointerType !== 'mouse' || !state.pressed) state.hovering = false;
+  updateContinuous();
+});
+
+// ---- Controls ----
+function bindOutputs() {
+  const fmt = {
+    bpm: v => `${v} bpm`, noteLen: v => `${Math.round(v * 100)}%`, glide: v => `${v} ms`,
+    lineVol: v => Math.round(v * 100) + '%', mouseVol: v => Math.round(v * 100) + '%',
+    lo: v => midiName(+v), hi: v => midiName(+v),
+  };
+  for (const [id, f] of Object.entries(fmt)) {
+    const upd = () => { $(id + 'Out').textContent = f($(id).value); };
+    $(id).addEventListener('input', upd); upd();
+  }
+}
+bindOutputs();
+
+$('toggle').addEventListener('click', e => { e.currentTarget.blur(); toggleRunning(); });
+$('mode').addEventListener('change', applyMode);
+for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glide', 'lo', 'hi', 'snap'])
+  $(id).addEventListener('input', updateContinuous);
+$('lineWave').addEventListener('change', () => { if (ac) voices.line.osc.type = $('lineWave').value; });
+$('mouseWave').addEventListener('change', () => { if (ac) voices.mouse.osc.type = $('mouseWave').value; });
+$('randomLine').addEventListener('click', () => {
+  state.lineY = 0.1 + Math.random() * 0.8; updateContinuous();
+});
+
+window.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, button')) return;
+  if (e.key === ' ') { e.preventDefault(); toggleRunning(); }
+  else if (e.key === 'r' || e.key === 'R') $('randomLine').click();
+  else if (e.key === 't' || e.key === 'T') {
+    $('mode').value = $('mode').value === 'tempo' ? 'continuous' : 'tempo'; applyMode();
+  }
+});
+
+// ---- Help tooltips ----
+// Positioned with JS (fixed) so the scrolling panel doesn't clip them.
+function showTip(el) {
+  const tt = $('tooltip');
+  tt.textContent = el.dataset.tip; tt.classList.remove('hidden');
+  const r = el.getBoundingClientRect(), tr = tt.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left + r.width / 2 - tr.width / 2, window.innerWidth - tr.width - 8));
+  const top = r.top - tr.height - 6 >= 8 ? r.top - tr.height - 6 : r.bottom + 6;
+  tt.style.left = left + 'px'; tt.style.top = top + 'px';
+}
+const hideTip = () => $('tooltip').classList.add('hidden');
+for (const el of document.querySelectorAll('.tip')) {
+  el.addEventListener('mouseenter', () => showTip(el));
+  el.addEventListener('mouseleave', hideTip);
+  el.addEventListener('focus', () => showTip(el));
+  el.addEventListener('blur', hideTip);
+  // Inside a <label>, a click would otherwise toggle/focus the control.
+  el.addEventListener('click', e => { e.preventDefault(); el.focus(); });
+}
+$('tempoOpts').closest('aside').addEventListener('scroll', hideTip);
+
+window.addEventListener('resize', resize);
+resize();
+applyMode();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
