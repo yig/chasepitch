@@ -135,11 +135,20 @@
   </fieldset>
 
   <fieldset>
+    <legend>Instruments <span class="tip" tabindex="0" data-tip="Sampled instruments come from a SoundFont (.sf2) file. TimGM6mb.sf2 in this folder loads automatically when the page is served over http; you can also load any other .sf2 file. Then pick an instrument under Sound for each voice.">?</span></legend>
+    <p id="sfStatus" class="hint" style="margin: 4px 0 8px">Loading TimGM6mb.sf2…</p>
+    <div class="buttons">
+      <button id="sfPick">Load .sf2 file…</button>
+      <input id="sfFile" type="file" accept=".sf2" hidden>
+    </div>
+  </fieldset>
+
+  <fieldset>
     <legend>Line voice</legend>
     <label><span>On</span><input id="lineOn" type="checkbox" checked></label>
     <label><span>Volume</span><span class="row"><input id="lineVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="lineVolOut"></output></span></label>
-    <label><span>Wave <span class="tip" tabindex="0" data-tip="Oscillator shape, i.e. timbre. Sine is pure; triangle is soft; square and sawtooth are buzzy and bright. Giving the two voices different waves makes them easier to tell apart.">?</span></span>
-      <select id="lineWave"><option>sine</option><option selected>triangle</option><option>square</option><option>sawtooth</option></select>
+    <label><span>Sound <span class="tip" tabindex="0" data-tip="Timbre. Synth waves are perfectly steady: sine is pure, triangle soft, square and sawtooth buzzy. Instruments are recorded samples from the SoundFont: richer, but some (choir, flute, sax) have built-in vibrato that blurs pitch; clarinet, organ and violin are steadiest. Different sounds for the two voices make them easier to tell apart.">?</span></span>
+      <select id="lineWave"><optgroup label="Synth"><option>sine</option><option selected>triangle</option><option>square</option><option>sawtooth</option></optgroup></select>
     </label>
   </fieldset>
 
@@ -154,8 +163,8 @@
       </select>
     </label>
     <label><span>Volume</span><span class="row"><input id="mouseVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="mouseVolOut"></output></span></label>
-    <label><span>Wave <span class="tip" tabindex="0" data-tip="Oscillator shape, i.e. timbre. Sine is pure; triangle is soft; square and sawtooth are buzzy and bright. Giving the two voices different waves makes them easier to tell apart.">?</span></span>
-      <select id="mouseWave"><option selected>sine</option><option>triangle</option><option>square</option><option>sawtooth</option></select>
+    <label><span>Sound <span class="tip" tabindex="0" data-tip="Timbre. Synth waves are perfectly steady: sine is pure, triangle soft, square and sawtooth buzzy. Instruments are recorded samples from the SoundFont: richer, but some (choir, flute, sax) have built-in vibrato that blurs pitch; clarinet, organ and violin are steadiest. Different sounds for the two voices make them easier to tell apart.">?</span></span>
+      <select id="mouseWave"><optgroup label="Synth"><option selected>sine</option><option>triangle</option><option>square</option><option>sawtooth</option></optgroup></select>
     </label>
   </fieldset>
 
@@ -164,6 +173,7 @@
 
 <div id="tooltip" class="hidden"></div>
 
+<script src="sf2.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const canvas = $('c'), g = canvas.getContext('2d');
@@ -202,12 +212,15 @@ function midiName(m) {
 // ---- Audio ----
 let ac = null;
 const voices = {};
-function makeVoice(wave) {
-  const osc = ac.createOscillator(), gain = ac.createGain();
-  osc.type = wave; gain.gain.value = 0;
-  osc.connect(gain).connect(master);
+// Each voice: a synth oscillator (muted via oscGain when an instrument is
+// selected) plus any sample sources, all through `gain`, the voice envelope.
+function makeVoice(v) {
+  const osc = ac.createOscillator(), oscGain = ac.createGain(), gain = ac.createGain();
+  gain.gain.value = 0;
+  osc.connect(oscGain).connect(gain).connect(master);
   osc.start();
-  return { osc, gain };
+  voices[v] = { osc, oscGain, gain, held: null };
+  applySound(v);
 }
 let master, trem, lfo, lfoDepth;
 function initAudio() {
@@ -219,8 +232,8 @@ function initAudio() {
   lfo = ac.createOscillator(); lfoDepth = ac.createGain(); lfoDepth.gain.value = 0;
   lfo.connect(lfoDepth).connect(trem.gain); lfo.start();
   master.connect(trem).connect(comp).connect(ac.destination);
-  voices.line = makeVoice($('lineWave').value);
-  voices.mouse = makeVoice($('mouseWave').value);
+  makeVoice('line');
+  makeVoice('mouse');
 }
 
 function mouseAudible() {
@@ -233,12 +246,139 @@ const voiceVol = v => v === 'line'
   : (mouseAudible() ? +$('mouseVol').value : 0);
 const voiceMidi = v => yToMidi(v === 'line' ? state.lineY : (state.mouseY ?? 0.5));
 
+// ---- SoundFont instruments ----
+const SYNTHS = ['sine', 'triangle', 'square', 'sawtooth'];
+const span = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+// GM programs that hold a steady tone: organs, bowed strings, ensembles and
+// voices, brass, reeds, pipes, synth leads and pads, bagpipe/fiddle/shanai.
+const SUSTAINED = new Set([...span(16, 23), ...span(40, 43), ...span(48, 54), ...span(56, 95), ...span(109, 111)]);
+let sf = null; // parsed SoundFont + lookup tables
+
+function setSoundFont(parsed, name) {
+  sf = { ...parsed, byKey: new Map(), buffers: new Map() };
+  for (const p of sf.presets) sf.byKey.set(`${p.bank}:${p.program}`, p);
+  const melodic = sf.presets.filter(p => p.bank !== 128 && p.regions.length)
+    .sort((a, b) => a.bank - b.bank || a.program - b.program);
+  for (const v of ['line', 'mouse']) {
+    const sel = $(v + 'Wave'), prev = sel.value;
+    sel.querySelectorAll('optgroup.sf').forEach(grp => grp.remove());
+    for (const [label, ps] of [
+      ['Instruments: sustained', melodic.filter(p => SUSTAINED.has(p.program))],
+      ['Instruments: other (notes fade)', melodic.filter(p => !SUSTAINED.has(p.program))],
+    ]) {
+      const grp = document.createElement('optgroup');
+      grp.label = label; grp.className = 'sf';
+      for (const p of ps) grp.append(new Option(p.name, `sf:${p.bank}:${p.program}`));
+      sel.append(grp);
+    }
+    sel.value = prev;
+    if (sel.selectedIndex < 0) sel.value = 'sine';
+    applySound(v);
+  }
+  updateContinuous();
+  $('sfStatus').textContent = `${name}: ${melodic.length} instruments`;
+}
+
+async function loadSoundFontURL(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setSoundFont(parseSF2(await res.arrayBuffer()), url);
+  } catch (e) {
+    $('sfStatus').textContent = location.protocol === 'file:'
+      ? `Browsers block loading ${url} from a file:// page. Run "python3 -m http.server" in this folder and open http://localhost:8000, or load the file with the button.`
+      : `Couldn't load ${url} (${e.message}).`;
+  }
+}
+
+function presetOf(v) {
+  const s = $(v + 'Wave').value;
+  return sf && s.startsWith('sf:') ? sf.byKey.get(s.slice(3)) || null : null;
+}
+
+// Decoded AudioBuffer for a region, cached, with a gain that loudness-matches
+// it to the synth voices (RMS of the sustained/loop part).
+function regionBuffer(r) {
+  const key = `${r.start}:${r.end}:${r.loopStart}:${r.loopEnd}`;
+  let b = sf.buffers.get(key);
+  if (!b) {
+    const len = Math.max(1, r.end - r.start), x = sf.data.subarray(r.start, r.start + len);
+    const buffer = ac.createBuffer(1, len, r.rate), ch = buffer.getChannelData(0);
+    for (let i = 0; i < x.length; i++) ch[i] = x[i] / 32768;
+    const clamp = i => Math.max(0, Math.min(len, i));
+    const a = clamp(r.loop ? r.loopStart - r.start : len - 4096), z = clamp(r.loop ? r.loopEnd - r.start : len);
+    let ss = 0;
+    for (let i = a; i < z; i++) ss += ch[i] * ch[i];
+    const rms = Math.sqrt(ss / Math.max(1, z - a));
+    b = { buffer, norm: Math.min(10, 0.6 / Math.max(rms, 1e-4)) };
+    sf.buffers.set(key, b);
+  }
+  return b;
+}
+
+// Start sample sources for regions at a MIDI pitch, into dest at time t.
+function startSources(regions, midi, dest, t, fadeIn = 0) {
+  return regions.map(r => {
+    const { buffer, norm } = regionBuffer(r);
+    const src = ac.createBufferSource(), g = ac.createGain(), pan = ac.createStereoPanner();
+    src.buffer = buffer;
+    if (r.loop && r.loopEnd > r.loopStart) {
+      src.loop = true;
+      src.loopStart = (r.loopStart - r.start) / r.rate;
+      src.loopEnd = (r.loopEnd - r.start) / r.rate;
+    }
+    src.playbackRate.value = sf2Rate(r, midi);
+    pan.pan.value = r.pan;
+    if (fadeIn) { g.gain.value = 0; g.gain.setTargetAtTime(norm, t, fadeIn); }
+    else g.gain.value = norm;
+    src.connect(g).connect(pan).connect(dest);
+    src.start(t);
+    return { r, src, g };
+  });
+}
+
+// Continuous mode keeps looping sources running and bends their playback
+// rate. When the pitch leaves the current samples' key range (plus a
+// semitone of hysteresis), crossfade to the samples for the new range.
+function holdSample(v, midi, t, glide) {
+  const voice = voices[v], p = presetOf(v);
+  let h = voice.held;
+  if (h && h.preset !== p) { releaseHeld(v); h = null; }
+  if (!h || !h.regions.every(r => r.keyLo - 1 <= midi && midi <= r.keyHi + 1)) {
+    const rs = sf2RegionsFor(p, midi);
+    if (!h || rs.length !== h.regions.length || rs.some((r, i) => r !== h.regions[i])) {
+      releaseHeld(v);
+      h = voice.held = { preset: p, regions: rs, srcs: startSources(rs, midi, voice.gain, t, 0.02) };
+    }
+  }
+  for (const s of h.srcs) s.src.playbackRate.setTargetAtTime(sf2Rate(s.r, midi), t, glide);
+}
+function releaseHeld(v) {
+  const voice = voices[v];
+  if (!voice || !voice.held) return;
+  const t = ac.currentTime;
+  for (const s of voice.held.srcs) { s.g.gain.setTargetAtTime(0, t, 0.02); s.src.stop(t + 0.2); }
+  voice.held = null;
+}
+
+// Switch a voice between synth wave and sampled instrument.
+function applySound(v) {
+  const voice = voices[v];
+  if (!voice) return;
+  const p = presetOf(v), wave = $(v + 'Wave').value;
+  if (SYNTHS.includes(wave)) voice.osc.type = wave;
+  voice.oscGain.gain.setTargetAtTime(p ? 0 : 1, ac.currentTime, 0.01);
+  releaseHeld(v);
+}
+
 // Continuous mode: track targets live.
 function updateContinuous() {
   if (!ac || !state.running || $('mode').value !== 'continuous') return;
   const t = ac.currentTime, glide = +$('glide').value / 1000 / 3 + 0.001;
   for (const v of ['line', 'mouse']) {
-    voices[v].osc.frequency.setTargetAtTime(midiToFreq(voiceMidi(v)), t, glide);
+    const midi = voiceMidi(v);
+    voices[v].osc.frequency.setTargetAtTime(midiToFreq(midi), t, glide);
+    if (presetOf(v)) holdSample(v, midi, t, glide);
     voices[v].gain.gain.setTargetAtTime(voiceVol(v), t, 0.015);
   }
 }
@@ -260,8 +400,13 @@ function scheduler() {
     for (const v of voicesForBeat(beatIndex)) {
       const vol = voiceVol(v);
       if (vol <= 0) continue;
-      const { osc, gain } = voices[v];
-      osc.frequency.setValueAtTime(midiToFreq(voiceMidi(v)), nextBeatTime);
+      const { osc, gain } = voices[v], p = presetOf(v), midi = voiceMidi(v);
+      if (p) {
+        for (const { src } of startSources(sf2RegionsFor(p, midi), midi, gain, nextBeatTime))
+          src.stop(nextBeatTime + dur + 0.05);
+      } else {
+        osc.frequency.setValueAtTime(midiToFreq(midi), nextBeatTime);
+      }
       gain.gain.setValueAtTime(0, nextBeatTime);
       gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
       gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
@@ -294,10 +439,11 @@ function updateBeatCue() {
 function silenceAll() {
   if (!ac) return;
   const t = ac.currentTime;
-  for (const v of Object.values(voices)) {
+  for (const [name, v] of Object.entries(voices)) {
     v.gain.gain.cancelScheduledValues(t);
     v.osc.frequency.cancelScheduledValues(t);
     v.gain.gain.setTargetAtTime(0, t, 0.01);
+    releaseHeld(name);
   }
 }
 
@@ -447,8 +593,16 @@ $('toggle').addEventListener('click', e => { e.currentTarget.blur(); toggleRunni
 $('mode').addEventListener('change', applyMode);
 for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glide', 'lo', 'hi', 'snap'])
   $(id).addEventListener('input', updateContinuous);
-$('lineWave').addEventListener('change', () => { if (ac) voices.line.osc.type = $('lineWave').value; });
-$('mouseWave').addEventListener('change', () => { if (ac) voices.mouse.osc.type = $('mouseWave').value; });
+for (const v of ['line', 'mouse'])
+  $(v + 'Wave').addEventListener('change', () => { applySound(v); updateContinuous(); });
+$('sfPick').addEventListener('click', () => $('sfFile').click());
+$('sfFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try { setSoundFont(parseSF2(await f.arrayBuffer()), f.name); }
+  catch (err) { $('sfStatus').textContent = `${f.name}: ${err.message}`; }
+});
+loadSoundFontURL('TimGM6mb.sf2');
 $('randomLine').addEventListener('click', () => {
   state.lineY = 0.1 + Math.random() * 0.8; updateContinuous();
 });
