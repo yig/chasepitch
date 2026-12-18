@@ -1,0 +1,47 @@
+# Relative Pitch
+
+A browser demo for exploring how well people can hear and match relative pitch.
+Screen height maps to pitch. A horizontal **line** plays one pitch, and your
+**pointer** plays another. Move the pointer until it matches the line, or drag
+the line to a new height.
+
+Part of the ShapeSonic2 demos.
+
+## Running it
+
+There's no build step, but you need a local web server: browsers block
+`fetch()` of the bundled SoundFont from a `file://` page.
+
+```sh
+python3 -m http.server
+```
+
+Then open <http://localhost:8000> and press **Start sound** (or Space).
+Browsers only allow audio after a user gesture.
+
+If you open `index.html` directly from disk, the synth voices still work. Use
+**Load .sf2 file…** to load instruments by hand.
+
+## What you can change
+
+| Group | Options |
+|---|---|
+| Playback | **Continuous** (both pitches sound all the time and follow the pointer) or **With tempo** (separate notes on a beat). Tempo, beat pattern (together / alternate / line then three pointer notes), note length, glide (portamento), and stereo split (line left, pointer right, for headphones). |
+| Pitch | Lowest and highest MIDI note on screen, snap to semitones, note grid, and a random line height. |
+| Beat cue | An artificial tremolo that starts when the pointer gets close to the line. Its rate is proportional to the semitone distance and it stops at unison. Unlike acoustic beating, it behaves the same in every register. |
+| Instruments | Synth waves (sine, triangle, square, sawtooth) or sampled instruments from a SoundFont. The instruments are grouped into sustained ones and ones whose notes fade. |
+| Voices | On/off and volume for each voice. The pointer voice can sound while hovering, while the button is pressed, or always. |
+
+Every option has a **?** tooltip that explains it. The readout in the top-left
+corner shows both pitches (note name, cents, Hz), their difference in
+semitones, the acoustic beat frequency, and the tremolo cue rate.
+
+Keyboard: **Space** starts/stops the sound, **R** moves the line to a random height, **T** switches between continuous and tempo mode.
+
+## Files
+
+- `index.html`: the whole demo (UI, audio engine, drawing).
+- `sf2.js`: a minimal SoundFont 2 parser. It flattens presets into playable
+  regions and ignores envelopes, filters and modulators.
+- `TimGM6mb.sf2`: a General MIDI SoundFont by Tim Brechbill, offered free at
+  <https://timbrechbill.com/saxguru/Timidity.php>.
