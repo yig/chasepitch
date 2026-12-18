@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relative Pitch + Pan</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --fg: #1d1d1f; --muted: #6b6b70;
+    --grid: rgba(0,0,0,0.06); --grid-c: rgba(0,0,0,0.16); --border: #ddd;
+    --line: #d9480f; --mouse: #1c7ed6; --accent: #1d1d1f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141416; --panel: #1e1e22; --fg: #ececf0; --muted: #9a9aa3;
+      --grid: rgba(255,255,255,0.05); --grid-c: rgba(255,255,255,0.15); --border: #333;
+      --line: #ff8a4c; --mouse: #5cb3ff; --accent: #ececf0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; height: 100vh; overflow: hidden;
+  }
+  #stage { flex: 1; position: relative; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #readout {
+    position: absolute; left: 12px; top: 12px; pointer-events: none;
+    font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--panel) 85%, transparent);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; line-height: 1.6;
+  }
+  #readout .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+  #startOverlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  #startOverlay span {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; color: var(--muted);
+  }
+  aside {
+    width: 280px; flex-shrink: 0; overflow-y: auto; background: var(--panel);
+    border-left: 1px solid var(--border); padding: 16px;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 14px; }
+  fieldset { border: none; border-top: 1px solid var(--border); margin: 0; padding: 12px 0 8px; }
+  legend { font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 6px 0 0; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  label > span:first-child { flex-shrink: 0; }
+  input[type=range] { width: 120px; }
+  select, input[type=number] { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
+  input[type=number] { width: 64px; }
+  output { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 44px; text-align: right; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 6px; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--fg); padding: 6px 10px;
+  }
+  button.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); width: 100%; padding: 8px; font-weight: 600; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .tip {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--border);
+    font-size: 10px; font-weight: 600; color: var(--muted); cursor: help; vertical-align: 1px;
+  }
+  .tip:hover, .tip:focus { color: var(--fg); border-color: var(--muted); outline: none; }
+  #tooltip {
+    position: fixed; z-index: 10; max-width: 240px; pointer-events: none;
+    background: var(--fg); color: var(--bg); font-size: 12px; line-height: 1.4;
+    padding: 6px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.2);
+  }
+  label:has(input:disabled) { opacity: .45; }
+  .hidden { display: none !important; }
+  @media (max-width: 700px) {
+    body { flex-direction: column; height: auto; min-height: 100vh; overflow: auto; }
+    #stage { height: 65vh; flex: none; }
+    aside { width: 100%; border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="readout"></div>
+  <div id="startOverlay"><span>Press <b>Start sound</b> (or Space) to begin</span></div>
+</div>
+
+<aside>
+  <h1>Relative Pitch + Pan</h1>
+  <p class="hint">Height = pitch, left/right = stereo position. The <span style="color:var(--line)">target</span> point plays its pitch and position; your <span style="color:var(--mouse)">pointer</span> plays another. Drag the target to move it.</p>
+
+  <button id="toggle" class="primary">Start sound</button>
+
+  <fieldset>
+    <legend>Playback</legend>
+    <label><span>Mode <span class="tip" tabindex="0" data-tip="Continuous: both pitches sound all the time and follow changes immediately. With tempo: pitches play as separate notes on a steady beat.">?</span></span>
+      <select id="mode">
+        <option value="continuous">Continuous</option>
+        <option value="tempo">With tempo</option>
+      </select>
+    </label>
+    <div id="tempoOpts">
+      <label><span>Tempo <span class="tip" tabindex="0" data-tip="Beats per minute. One note event happens per beat.">?</span></span><span class="row"><input id="bpm" type="range" min="30" max="240" value="90"><output id="bpmOut"></output></span></label>
+      <label><span>Pattern <span class="tip" tabindex="0" data-tip="Which voices play on each beat. Together: both at once. Alternate: target, then pointer, then target… Target on beat 1: a reference target note, then three pointer notes.">?</span></span>
+        <select id="pattern">
+          <option value="together">Together</option>
+          <option value="alternate">Alternate (target, pointer)</option>
+          <option value="lineFirst">Target on beat 1, pointer 2–4</option>
+        </select>
+      </label>
+      <label><span>Note length <span class="tip" tabindex="0" data-tip="How much of each beat the note lasts. 100% = notes connect; lower = short, separated notes.">?</span></span><span class="row"><input id="noteLen" type="range" min="0.1" max="1" step="0.05" value="0.6"><output id="noteLenOut"></output></span></label>
+    </div>
+    <label id="glideRow"><span>Glide <span class="tip" tabindex="0" data-tip="Also called portamento. How long the pitch takes to slide to its new value when you move. 0 ms = jumps instantly; larger = smooth swoops between pitches.">?</span></span><span class="row"><input id="glide" type="range" min="0" max="300" step="5" value="20"><output id="glideOut"></output></span></label>
+    <label><span>Stereo split <span class="tip" tabindex="0" data-tip="Target in the left ear, pointer in the right. Unavailable while Pan by x is on, since both use the stereo position. Use headphones: the two sounds then never mix in the air, so they can't interfere (no beating or phase cancellation), and each ear hears a clean pitch. You may still notice faint binaural beats for close, low pitches.">?</span></span><input id="stereo" type="checkbox"></label>
+    <label><span>Pan by x <span class="tip" tabindex="0" data-tip="Each sound is placed left or right according to its horizontal position: far left = left ear, far right = right ear. Lets you hear where the target is horizontally as well as its pitch. Best with headphones. Turns off Stereo split.">?</span></span><input id="panX" type="checkbox" checked></label>
+    <label id="panRangeRow"><span>Pan range <span class="tip" tabindex="0" data-tip="How far the screen edges pan. 100% = edges are fully in one ear; lower keeps both sounds partly in both ears.">?</span></span><span class="row"><input id="panRange" type="range" style="width:96px" min="0" max="1" step="0.05" value="1"><output id="panRangeOut"></output></span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pitch</legend>
+    <label><span>Lowest note <span class="tip" tabindex="0" data-tip="Pitch at the bottom of the screen, as a MIDI note number (60 = middle C, 69 = A 440 Hz).">?</span></span><span class="row"><input id="lo" type="number" min="0" max="126" value="48"><output id="loOut"></output></span></label>
+    <label><span>Highest note <span class="tip" tabindex="0" data-tip="Pitch at the top of the screen, as a MIDI note number (60 = middle C, 69 = A 440 Hz).">?</span></span><span class="row"><input id="hi" type="number" min="1" max="127" value="84"><output id="hiOut"></output></span></label>
+    <label><span>Snap to semitones <span class="tip" tabindex="0" data-tip="Round pitches to the nearest piano key instead of letting them vary continuously.">?</span></span><input id="snap" type="checkbox"></label>
+    <label><span>Show note grid <span class="tip" tabindex="0" data-tip="Draw a faint line at every semitone, with C lines darker.">?</span></span><input id="grid" type="checkbox" checked></label>
+    <div class="buttons">
+      <button id="randomLine">Random target</button>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Beat cue</legend>
+    <label><span>Tremolo when close <span class="tip" tabindex="0" data-tip="Adds a deliberate volume wobble (tremolo LFO) when the pointer is near the target&#39;s pitch. The wobble slows as the pitches converge and stops when they match, like natural acoustic beating, but at the same rate in every register and even when the notes don&#39;t overlap.">?</span></span><input id="beatCue" type="checkbox"></label>
+    <label><span>Rate <span class="tip" tabindex="0" data-tip="Wobbles per second for each semitone of difference. E.g. 6 Hz/st: a half step apart wobbles 6 times a second, a quarter tone apart 3 times.">?</span></span><span class="row"><input id="beatRate" type="range" min="1" max="20" step="0.5" value="6"><output id="beatRateOut"></output></span></label>
+    <label><span>Window <span class="tip" tabindex="0" data-tip="How close (in semitones) the pitches must be before the tremolo starts. It fades in as they get closer.">?</span></span><span class="row"><input id="beatWindow" type="range" min="0.25" max="12" step="0.25" value="2"><output id="beatWindowOut"></output></span></label>
+    <label><span>Depth <span class="tip" tabindex="0" data-tip="How strong the wobble is at its strongest. 100% = volume dips all the way to silence.">?</span></span><span class="row"><input id="beatDepth" type="range" min="0" max="1" step="0.05" value="0.8"><output id="beatDepthOut"></output></span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Instruments <span class="tip" tabindex="0" data-tip="Sampled instruments come from a SoundFont (.sf2) file. TimGM6mb.sf2 in this folder loads automatically when the page is served over http; you can also load any other .sf2 file. Then pick an instrument under Sound for each voice.">?</span></legend>
+    <p id="sfStatus" class="hint" style="margin: 4px 0 8px">Loading TimGM6mb.sf2…</p>
+    <div class="buttons">
+      <button id="sfPick">Load .sf2 file…</button>
+      <input id="sfFile" type="file" accept=".sf2" hidden>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Target voice</legend>
+    <label><span>On</span><input id="lineOn" type="checkbox" checked></label>
+    <label><span>Volume</span><span class="row"><input id="lineVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="lineVolOut"></output></span></label>
+    <label><span>Sound <span class="tip" tabindex="0" data-tip="Timbre. Synth waves are perfectly steady: sine is pure, triangle soft, square and sawtooth buzzy. Instruments are recorded samples from the SoundFont: richer, but some (choir, flute, sax) have built-in vibrato that blurs pitch; clarinet, organ and violin are steadiest. Different sounds for the two voices make them easier to tell apart.">?</span></span>
+      <select id="lineWave"><optgroup label="Synth"><option>sine</option><option selected>triangle</option><option>square</option><option>sawtooth</option></optgroup></select>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pointer voice</legend>
+    <label><span>On</span><input id="mouseOn" type="checkbox" checked></label>
+    <label><span>Sound when <span class="tip" tabindex="0" data-tip="When the pointer voice plays: only while hovering over the canvas, only while the mouse button / finger is down, or always at the last pointer position.">?</span></span>
+      <select id="mouseWhen">
+        <option value="hover">Hovering canvas</option>
+        <option value="press">Button pressed</option>
+        <option value="always">Always (last position)</option>
+      </select>
+    </label>
+    <label><span>Volume</span><span class="row"><input id="mouseVol" type="range" min="0" max="1" step="0.01" value="0.5"><output id="mouseVolOut"></output></span></label>
+    <label><span>Sound <span class="tip" tabindex="0" data-tip="Timbre. Synth waves are perfectly steady: sine is pure, triangle soft, square and sawtooth buzzy. Instruments are recorded samples from the SoundFont: richer, but some (choir, flute, sax) have built-in vibrato that blurs pitch; clarinet, organ and violin are steadiest. Different sounds for the two voices make them easier to tell apart.">?</span></span>
+      <select id="mouseWave"><optgroup label="Synth"><option selected>sine</option><option>triangle</option><option>square</option><option>sawtooth</option></optgroup></select>
+    </label>
+  </fieldset>
+
+  <p class="hint">Keys: Space = start/stop, R = random target, T = toggle mode.</p>
+</aside>
+
+<div id="tooltip" class="hidden"></div>
+
+<script src="sf2.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const NOTE_NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+
+// ---- State ----
+const state = {
+  lineX: 0.5,          // target point ("line" voice), normalized 0 (left) .. 1 (right)
+  lineY: 0.5,          // normalized 0 (top) .. 1 (bottom)
+  mouseY: null,        // normalized, null if never seen
+  mouseX: null,
+  hovering: false,
+  pressed: false,
+  draggingLine: false,
+  running: false,
+};
+
+// ---- Pitch mapping ----
+const opt = () => ({
+  lo: Math.min(+$('lo').value, +$('hi').value - 1),
+  hi: Math.max(+$('hi').value, +$('lo').value + 1),
+  snap: $('snap').checked,
+});
+function yToMidi(y) {
+  const { lo, hi, snap } = opt();
+  const m = hi + (lo - hi) * y;
+  return snap ? Math.round(m) : m;
+}
+function midiToY(m) { const { lo, hi } = opt(); return (hi - m) / (hi - lo); }
+const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+function midiName(m) {
+  const r = Math.round(m), cents = Math.round((m - r) * 100);
+  const name = NOTE_NAMES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1);
+  return cents ? `${name} ${cents > 0 ? '+' : ''}${cents}¢` : name;
+}
+
+// ---- Audio ----
+let ac = null;
+const voices = {};
+// Each voice: a synth oscillator (muted via oscGain when an instrument is
+// selected) plus any sample sources, all through `gain`, the voice envelope.
+function makeVoice(v) {
+  const osc = ac.createOscillator(), oscGain = ac.createGain(), gain = ac.createGain();
+  gain.gain.value = 0;
+  const pan = ac.createStereoPanner();
+  osc.connect(oscGain).connect(gain).connect(pan).connect(master);
+  osc.start();
+  voices[v] = { osc, oscGain, gain, pan, held: null };
+  applySound(v);
+}
+let master, trem, lfo, lfoDepth;
+function initAudio() {
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  master = ac.createGain(); master.gain.value = 0.3;
+  const comp = ac.createDynamicsCompressor();
+  // Tremolo: an LFO added onto trem.gain, so gain swings between 1 - depth and 1.
+  trem = ac.createGain();
+  lfo = ac.createOscillator(); lfoDepth = ac.createGain(); lfoDepth.gain.value = 0;
+  lfo.connect(lfoDepth).connect(trem.gain); lfo.start();
+  master.connect(trem).connect(comp).connect(ac.destination);
+  makeVoice('line');
+  makeVoice('mouse');
+  applyStereo();
+}
+
+// Pan by x: each voice is panned by its own x position, scaled by the pan
+// range. Otherwise the optional stereo split puts the target hard left and
+// the pointer hard right. The two share the panners, so split is disabled
+// while pan by x is on.
+const panByX = () => $('panX').checked;
+const xToPan = x => (2 * (x ?? 0.5) - 1) * +$('panRange').value;
+function voicePan(v) {
+  if (panByX()) return xToPan(v === 'line' ? state.lineX : state.mouseX);
+  return $('stereo').checked ? (v === 'line' ? -1 : 1) : 0;
+}
+function applyStereo() {
+  $('stereo').disabled = panByX();
+  $('panRangeRow').classList.toggle('hidden', !panByX());
+  if (!ac) return;
+  const t = ac.currentTime;
+  for (const v of ['line', 'mouse']) voices[v].pan.pan.setTargetAtTime(voicePan(v), t, 0.02);
+}
+// Positions changed: pan follows in both modes; pitch/volume in continuous.
+function moved() { applyStereo(); updateContinuous(); }
+
+function mouseAudible() {
+  if (!$('mouseOn').checked || state.mouseY === null) return false;
+  const w = $('mouseWhen').value;
+  return w === 'always' || (w === 'hover' && state.hovering) || (w === 'press' && state.pressed);
+}
+const voiceVol = v => v === 'line'
+  ? ($('lineOn').checked ? +$('lineVol').value : 0)
+  : (mouseAudible() ? +$('mouseVol').value : 0);
+const voiceMidi = v => yToMidi(v === 'line' ? state.lineY : (state.mouseY ?? 0.5));
+
+// ---- SoundFont instruments ----
+const SYNTHS = ['sine', 'triangle', 'square', 'sawtooth'];
+const span = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+// GM programs that hold a steady tone: organs, bowed strings, ensembles and
+// voices, brass, reeds, pipes, synth leads and pads, bagpipe/fiddle/shanai.
+const SUSTAINED = new Set([...span(16, 23), ...span(40, 43), ...span(48, 54), ...span(56, 95), ...span(109, 111)]);
+let sf = null; // parsed SoundFont + lookup tables
+
+function setSoundFont(parsed, name) {
+  sf = { ...parsed, byKey: new Map(), buffers: new Map() };
+  for (const p of sf.presets) sf.byKey.set(`${p.bank}:${p.program}`, p);
+  const melodic = sf.presets.filter(p => p.bank !== 128 && p.regions.length)
+    .sort((a, b) => a.bank - b.bank || a.program - b.program);
+  for (const v of ['line', 'mouse']) {
+    const sel = $(v + 'Wave'), prev = sel.value;
+    sel.querySelectorAll('optgroup.sf').forEach(grp => grp.remove());
+    for (const [label, ps] of [
+      ['Instruments: sustained', melodic.filter(p => SUSTAINED.has(p.program))],
+      ['Instruments: other (notes fade)', melodic.filter(p => !SUSTAINED.has(p.program))],
+    ]) {
+      const grp = document.createElement('optgroup');
+      grp.label = label; grp.className = 'sf';
+      for (const p of ps) grp.append(new Option(p.name, `sf:${p.bank}:${p.program}`));
+      sel.append(grp);
+    }
+    sel.value = prev;
+    if (sel.selectedIndex < 0) sel.value = 'sine';
+    applySound(v);
+  }
+  updateContinuous();
+  $('sfStatus').textContent = `${name}: ${melodic.length} instruments`;
+}
+
+async function loadSoundFontURL(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setSoundFont(parseSF2(await res.arrayBuffer()), url);
+  } catch (e) {
+    $('sfStatus').textContent = location.protocol === 'file:'
+      ? `Browsers block loading ${url} from a file:// page. Run "python3 -m http.server" in this folder and open http://localhost:8000, or load the file with the button.`
+      : `Couldn't load ${url} (${e.message}).`;
+  }
+}
+
+function presetOf(v) {
+  const s = $(v + 'Wave').value;
+  return sf && s.startsWith('sf:') ? sf.byKey.get(s.slice(3)) || null : null;
+}
+
+// Decoded AudioBuffer for a region, cached, with a gain that loudness-matches
+// it to the synth voices (RMS of the sustained/loop part).
+function regionBuffer(r) {
+  const key = `${r.start}:${r.end}:${r.loopStart}:${r.loopEnd}`;
+  let b = sf.buffers.get(key);
+  if (!b) {
+    const len = Math.max(1, r.end - r.start), x = sf.data.subarray(r.start, r.start + len);
+    const buffer = ac.createBuffer(1, len, r.rate), ch = buffer.getChannelData(0);
+    for (let i = 0; i < x.length; i++) ch[i] = x[i] / 32768;
+    const clamp = i => Math.max(0, Math.min(len, i));
+    const a = clamp(r.loop ? r.loopStart - r.start : len - 4096), z = clamp(r.loop ? r.loopEnd - r.start : len);
+    let ss = 0;
+    for (let i = a; i < z; i++) ss += ch[i] * ch[i];
+    const rms = Math.sqrt(ss / Math.max(1, z - a));
+    b = { buffer, norm: Math.min(10, 0.6 / Math.max(rms, 1e-4)) };
+    sf.buffers.set(key, b);
+  }
+  return b;
+}
+
+// Start sample sources for regions at a MIDI pitch, into dest at time t.
+function startSources(regions, midi, dest, t, fadeIn = 0) {
+  return regions.map(r => {
+    const { buffer, norm } = regionBuffer(r);
+    const src = ac.createBufferSource(), g = ac.createGain(), pan = ac.createStereoPanner();
+    src.buffer = buffer;
+    if (r.loop && r.loopEnd > r.loopStart) {
+      src.loop = true;
+      src.loopStart = (r.loopStart - r.start) / r.rate;
+      src.loopEnd = (r.loopEnd - r.start) / r.rate;
+    }
+    src.playbackRate.value = sf2Rate(r, midi);
+    pan.pan.value = r.pan;
+    if (fadeIn) { g.gain.value = 0; g.gain.setTargetAtTime(norm, t, fadeIn); }
+    else g.gain.value = norm;
+    src.connect(g).connect(pan).connect(dest);
+    src.start(t);
+    return { r, src, g };
+  });
+}
+
+// Continuous mode keeps looping sources running and bends their playback
+// rate. When the pitch leaves the current samples' key range (plus a
+// semitone of hysteresis), crossfade to the samples for the new range.
+function holdSample(v, midi, t, glide) {
+  const voice = voices[v], p = presetOf(v);
+  let h = voice.held;
+  if (h && h.preset !== p) { releaseHeld(v); h = null; }
+  if (!h || !h.regions.every(r => r.keyLo - 1 <= midi && midi <= r.keyHi + 1)) {
+    const rs = sf2RegionsFor(p, midi);
+    if (!h || rs.length !== h.regions.length || rs.some((r, i) => r !== h.regions[i])) {
+      releaseHeld(v);
+      h = voice.held = { preset: p, regions: rs, srcs: startSources(rs, midi, voice.gain, t, 0.02) };
+    }
+  }
+  for (const s of h.srcs) s.src.playbackRate.setTargetAtTime(sf2Rate(s.r, midi), t, glide);
+}
+function releaseHeld(v) {
+  const voice = voices[v];
+  if (!voice || !voice.held) return;
+  const t = ac.currentTime;
+  for (const s of voice.held.srcs) { s.g.gain.setTargetAtTime(0, t, 0.02); s.src.stop(t + 0.2); }
+  voice.held = null;
+}
+
+// Switch a voice between synth wave and sampled instrument.
+function applySound(v) {
+  const voice = voices[v];
+  if (!voice) return;
+  const p = presetOf(v), wave = $(v + 'Wave').value;
+  if (SYNTHS.includes(wave)) voice.osc.type = wave;
+  voice.oscGain.gain.setTargetAtTime(p ? 0 : 1, ac.currentTime, 0.01);
+  releaseHeld(v);
+}
+
+// Continuous mode: track targets live.
+function updateContinuous() {
+  if (!ac || !state.running || $('mode').value !== 'continuous') return;
+  const t = ac.currentTime, glide = +$('glide').value / 1000 / 3 + 0.001;
+  for (const v of ['line', 'mouse']) {
+    const midi = voiceMidi(v);
+    voices[v].osc.frequency.setTargetAtTime(midiToFreq(midi), t, glide);
+    if (presetOf(v)) holdSample(v, midi, t, glide);
+    voices[v].gain.gain.setTargetAtTime(voiceVol(v), t, 0.015);
+  }
+}
+
+// Tempo mode: lookahead scheduler.
+let nextBeatTime = 0, beatIndex = 0, schedTimer = null;
+const flashes = []; // {voice, start, end} for visual feedback
+function voicesForBeat(i) {
+  switch ($('pattern').value) {
+    case 'alternate': return i % 2 === 0 ? ['line'] : ['mouse'];
+    case 'lineFirst': return i % 4 === 0 ? ['line'] : ['mouse'];
+    default: return ['line', 'mouse'];
+  }
+}
+function scheduler() {
+  const beat = 60 / +$('bpm').value;
+  while (nextBeatTime < ac.currentTime + 0.1) {
+    const dur = beat * +$('noteLen').value;
+    for (const v of voicesForBeat(beatIndex)) {
+      const vol = voiceVol(v);
+      if (vol <= 0) continue;
+      const { osc, gain } = voices[v], p = presetOf(v), midi = voiceMidi(v);
+      if (p) {
+        for (const { src } of startSources(sf2RegionsFor(p, midi), midi, gain, nextBeatTime))
+          src.stop(nextBeatTime + dur + 0.05);
+      } else {
+        osc.frequency.setValueAtTime(midiToFreq(midi), nextBeatTime);
+      }
+      gain.gain.setValueAtTime(0, nextBeatTime);
+      gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
+      gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
+      gain.gain.linearRampToValueAtTime(0, nextBeatTime + dur);
+      flashes.push({ voice: v, start: nextBeatTime, end: nextBeatTime + dur });
+    }
+    nextBeatTime += beat;
+    beatIndex++;
+  }
+}
+
+// Beat cue: tremolo whose rate is proportional to the semitone distance.
+function beatCue() {
+  const dSemi = Math.abs(voiceMidi('mouse') - voiceMidi('line'));
+  const win = +$('beatWindow').value;
+  const active = $('beatCue').checked && state.running && $('lineOn').checked && mouseAudible() && dSemi < win;
+  const rate = dSemi * +$('beatRate').value;
+  // Stronger the closer you are; fade out below 0.5 Hz so the LFO never freezes mid-dip at unison.
+  const depth = active ? +$('beatDepth').value * (1 - dSemi / win) * Math.min(1, rate / 0.5) : 0;
+  return { active, rate, depth };
+}
+function updateBeatCue() {
+  if (!ac) return;
+  const { rate, depth } = beatCue(), t = ac.currentTime;
+  lfo.frequency.setTargetAtTime(rate, t, 0.03);
+  lfoDepth.gain.setTargetAtTime(depth / 2, t, 0.03);
+  trem.gain.setTargetAtTime(1 - depth / 2, t, 0.03);
+}
+
+function silenceAll() {
+  if (!ac) return;
+  const t = ac.currentTime;
+  for (const [name, v] of Object.entries(voices)) {
+    v.gain.gain.cancelScheduledValues(t);
+    v.osc.frequency.cancelScheduledValues(t);
+    v.gain.gain.setTargetAtTime(0, t, 0.01);
+    releaseHeld(name);
+  }
+}
+
+function applyMode() {
+  clearInterval(schedTimer); schedTimer = null;
+  silenceAll();
+  flashes.length = 0;
+  const tempo = $('mode').value === 'tempo';
+  $('tempoOpts').classList.toggle('hidden', !tempo);
+  $('glideRow').classList.toggle('hidden', tempo);
+  if (!state.running) return;
+  if (tempo) {
+    nextBeatTime = ac.currentTime + 0.05; beatIndex = 0;
+    schedTimer = setInterval(scheduler, 25);
+    scheduler();
+  } else {
+    updateContinuous();
+  }
+}
+
+async function toggleRunning() {
+  if (!ac) initAudio();
+  if (ac.state === 'suspended') await ac.resume();
+  state.running = !state.running;
+  $('toggle').textContent = state.running ? 'Stop sound' : 'Start sound';
+  $('startOverlay').classList.toggle('hidden', state.running);
+  applyMode();
+}
+
+// ---- Drawing ----
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const r = canvas.getBoundingClientRect();
+  W = r.width; H = r.height;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+}
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function flashLevel(voice) {
+  if (!ac || $('mode').value !== 'tempo' || !state.running) return 1;
+  const t = ac.currentTime;
+  while (flashes.length && flashes[0].end < t - 1) flashes.shift();
+  return flashes.some(f => f.voice === voice && f.start <= t && t <= f.end) ? 1 : 0.35;
+}
+
+function draw() {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const { lo, hi } = opt();
+  const colLine = css('--line'), colMouse = css('--mouse'), muted = css('--muted');
+
+  if ($('grid').checked) {
+    g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
+    const step = H / (hi - lo);
+    for (let m = Math.ceil(lo); m <= hi; m++) {
+      const y = midiToY(m) * H, isC = m % 12 === 0;
+      g.strokeStyle = isC ? css('--grid-c') : css('--grid');
+      g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, Math.round(y) + 0.5); g.lineTo(W, Math.round(y) + 0.5); g.stroke();
+      if (isC || step > 14) {
+        g.fillStyle = muted; g.textAlign = 'right';
+        g.fillText(midiName(m), W - 6, y - (y < 8 ? -6 : 0));
+      }
+    }
+  }
+
+  // The target point, with a faint guide at its pitch
+  const ly = midiToY(yToMidi(state.lineY)) * H, lx = state.lineX * W;
+  const lineAlpha = $('lineOn').checked ? flashLevel('line') : 0.25;
+  g.strokeStyle = colLine;
+  g.globalAlpha = lineAlpha * 0.35; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, ly); g.lineTo(W, ly); g.stroke();
+  g.globalAlpha = lineAlpha; g.lineWidth = state.draggingLine ? 5 : 3;
+  g.beginPath(); g.arc(lx, ly, 9, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = colLine;
+  g.beginPath(); g.arc(lx, ly, 2.5, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 1;
+
+  // Pointer
+  if (state.mouseY !== null) {
+    const my = midiToY(yToMidi(state.mouseY)) * H;
+    const on = mouseAudible();
+    g.globalAlpha = on ? flashLevel('mouse') : 0.25;
+    g.strokeStyle = colMouse; g.lineWidth = 1.5; g.setLineDash([6, 5]);
+    g.beginPath(); g.moveTo(0, my); g.lineTo(W, my); g.stroke(); g.setLineDash([]);
+    g.fillStyle = colMouse;
+    g.beginPath(); g.arc(state.mouseX * W, my, 6, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+  }
+
+  // Readout
+  const lm = yToMidi(state.lineY);
+  const panTxt = v => {
+    if (!panByX()) return '';
+    const p = Math.round(voicePan(v) * 100);
+    return ` · pan ${p === 0 ? 'C' : (p < 0 ? 'L' : 'R') + Math.abs(p)}`;
+  };
+  let html = `<div><span class="sw" style="background:${colLine}"></span>Target: ${midiName(lm)} · ${midiToFreq(lm).toFixed(1)} Hz${panTxt('line')}</div>`;
+  if (state.mouseY !== null) {
+    const mm = yToMidi(state.mouseY), d = mm - lm;
+    html += `<div><span class="sw" style="background:${colMouse}"></span>Pointer: ${midiName(mm)} · ${midiToFreq(mm).toFixed(1)} Hz${panTxt('mouse')}</div>`;
+    html += `<div style="color:${muted}">Difference: ${d >= 0 ? '+' : ''}${d.toFixed(2)} semitones</div>`;
+    html += `<div style="color:${muted}">Acoustic beating: ${Math.abs(midiToFreq(mm) - midiToFreq(lm)).toFixed(1)} Hz</div>`;
+    const cue = beatCue();
+    if (cue.active) html += `<div style="color:${muted}">Tremolo cue: ${cue.rate.toFixed(1)} Hz</div>`;
+  }
+  $('readout').innerHTML = html;
+
+  updateBeatCue();
+  requestAnimationFrame(draw);
+}
+
+// ---- Pointer interaction ----
+function setPointer(e) {
+  const r = canvas.getBoundingClientRect();
+  state.mouseX = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  state.mouseY = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+}
+const nearTarget = () => Math.hypot((state.mouseX - state.lineX) * W, (state.mouseY - state.lineY) * H) < 14;
+canvas.addEventListener('pointermove', e => {
+  setPointer(e); state.hovering = true;
+  if (state.draggingLine) { state.lineX = state.mouseX; state.lineY = state.mouseY; }
+  canvas.style.cursor = state.draggingLine ? 'grabbing' : nearTarget() ? 'grab' : 'crosshair';
+  moved();
+});
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  setPointer(e); state.hovering = true; state.pressed = true;
+  if (nearTarget()) state.draggingLine = true;
+  moved();
+});
+const release = () => { state.pressed = false; state.draggingLine = false; updateContinuous(); };
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', e => {
+  if (e.pointerType !== 'mouse' || !state.pressed) state.hovering = false;
+  updateContinuous();
+});
+
+// ---- Controls ----
+function bindOutputs() {
+  const fmt = {
+    bpm: v => `${v} bpm`, noteLen: v => `${Math.round(v * 100)}%`, glide: v => `${v} ms`,
+    lineVol: v => Math.round(v * 100) + '%', mouseVol: v => Math.round(v * 100) + '%',
+    lo: v => midiName(+v), hi: v => midiName(+v),
+    panRange: v => Math.round(v * 100) + '%',
+    beatRate: v => `${v} Hz/st`, beatWindow: v => `${v} st`, beatDepth: v => Math.round(v * 100) + '%',
+  };
+  for (const [id, f] of Object.entries(fmt)) {
+    const upd = () => { $(id + 'Out').textContent = f($(id).value); };
+    $(id).addEventListener('input', upd); upd();
+  }
+}
+bindOutputs();
+
+$('toggle').addEventListener('click', e => { e.currentTarget.blur(); toggleRunning(); });
+$('mode').addEventListener('change', applyMode);
+for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glide', 'lo', 'hi', 'snap'])
+  $(id).addEventListener('input', updateContinuous);
+for (const v of ['line', 'mouse'])
+  $(v + 'Wave').addEventListener('change', () => { applySound(v); updateContinuous(); });
+for (const id of ['stereo', 'panX', 'panRange']) $(id).addEventListener('input', applyStereo);
+$('sfPick').addEventListener('click', () => $('sfFile').click());
+$('sfFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try { setSoundFont(parseSF2(await f.arrayBuffer()), f.name); }
+  catch (err) { $('sfStatus').textContent = `${f.name}: ${err.message}`; }
+});
+loadSoundFontURL('TimGM6mb.sf2');
+$('randomLine').addEventListener('click', () => {
+  state.lineX = 0.1 + Math.random() * 0.8; state.lineY = 0.1 + Math.random() * 0.8; moved();
+});
+
+window.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, button')) return;
+  if (e.key === ' ') { e.preventDefault(); toggleRunning(); }
+  else if (e.key === 'r' || e.key === 'R') $('randomLine').click();
+  else if (e.key === 't' || e.key === 'T') {
+    $('mode').value = $('mode').value === 'tempo' ? 'continuous' : 'tempo'; applyMode();
+  }
+});
+
+// ---- Help tooltips ----
+// Positioned with JS (fixed) so the scrolling panel doesn't clip them.
+function showTip(el) {
+  const tt = $('tooltip');
+  tt.textContent = el.dataset.tip; tt.classList.remove('hidden');
+  const r = el.getBoundingClientRect(), tr = tt.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left + r.width / 2 - tr.width / 2, window.innerWidth - tr.width - 8));
+  const top = r.top - tr.height - 6 >= 8 ? r.top - tr.height - 6 : r.bottom + 6;
+  tt.style.left = left + 'px'; tt.style.top = top + 'px';
+}
+const hideTip = () => $('tooltip').classList.add('hidden');
+for (const el of document.querySelectorAll('.tip')) {
+  el.addEventListener('mouseenter', () => showTip(el));
+  el.addEventListener('mouseleave', hideTip);
+  el.addEventListener('focus', () => showTip(el));
+  el.addEventListener('blur', hideTip);
+  // Inside a <label>, a click would otherwise toggle/focus the control.
+  el.addEventListener('click', e => { e.preventDefault(); el.focus(); });
+}
+$('tempoOpts').closest('aside').addEventListener('scroll', hideTip);
+
+window.addEventListener('resize', resize);
+resize();
+applyStereo();
+applyMode();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

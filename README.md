@@ -38,6 +38,15 @@ semitones, the acoustic beat frequency, and the tremolo cue rate.
 
 Keyboard: **Space** starts/stops the sound, **R** moves the line to a random height, **T** switches between continuous and tempo mode.
 
+## Pitch + pan variant (`xy.html`)
+
+`xy.html` is a copy where the line is replaced by a **target point**. Height
+is still pitch, and horizontal position is stereo pan: each voice is panned by
+its own x, so you can hear where the target is left/right as well as its
+pitch. **Pan by x** (on by default) and **Pan range** control this; **Stereo
+split** is disabled while pan by x is on, since both use the voices' panners.
+Drag the target to move it in x and y; **R** moves it to a random point.
+
 ## Files
 
 - `index.html`: the whole demo (UI, audio engine, drawing).
