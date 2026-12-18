@@ -26,7 +26,7 @@ If you open `index.html` directly from disk, the synth voices still work. Use
 
 | Group | Options |
 |---|---|
-| Playback | **Continuous** (both pitches sound all the time and follow the pointer) or **With tempo** (separate notes on a beat). Tempo, beat pattern (together / alternate / line then three pointer notes), note length, glide (portamento), and stereo split (line left, pointer right, for headphones). |
+| Playback | **Continuous** (both pitches sound all the time and follow the pointer) or **With tempo** (separate notes on a beat). Tempo, beat pattern (together / alternate / line then three pointer notes), note length, legato crossfade (on by default: at 100% note length, notes crossfade in phase so a matched hand-off has no gap), glide (portamento), and stereo split (line left, pointer right, for headphones). |
 | Pitch | Lowest and highest MIDI note on screen, snap to semitones, note grid, and a random line height. |
 | Beat cue | An artificial tremolo that starts when the pointer gets close to the line. Its rate is proportional to the semitone distance and it stops at unison. Unlike acoustic beating, it behaves the same in every register. |
 | Instruments | Synth waves (sine, triangle, square, sawtooth) or sampled instruments from a SoundFont. The instruments are grouped into sustained ones and ones whose notes fade. |

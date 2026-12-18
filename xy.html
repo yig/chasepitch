@@ -113,6 +113,7 @@
         </select>
       </label>
       <label><span>Note length <span class="tip" tabindex="0" data-tip="How much of each beat the note lasts. 100% = notes connect; lower = short, separated notes.">?</span></span><span class="row"><input id="noteLen" type="range" min="0.1" max="1" step="0.05" value="0.6"><output id="noteLenOut"></output></span></label>
+      <label><span>Legato crossfade <span class="tip" tabindex="0" data-tip="At 100% note length, each note overlaps the next by a few milliseconds and they crossfade, instead of a short silence between them. Synth notes also start in step (in phase) with the note before, so two voices at the same pitch and sound join without a seam. No effect at shorter note lengths.">?</span></span><input id="legato" type="checkbox" checked></label>
     </div>
     <label id="glideRow"><span>Glide <span class="tip" tabindex="0" data-tip="Also called portamento. How long the pitch takes to slide to its new value when you move. 0 ms = jumps instantly; larger = smooth swoops between pitches.">?</span></span><span class="row"><input id="glide" type="range" min="0" max="300" step="5" value="20"><output id="glideOut"></output></span></label>
     <label><span>Stereo split <span class="tip" tabindex="0" data-tip="Target in the left ear, pointer in the right. Unavailable while Pan by x is on, since both use the stereo position. Use headphones: the two sounds then never mix in the air, so they can't interfere (no beating or phase cancellation), and each ear hears a clean pitch. You may still notice faint binaural beats for close, low pitches.">?</span></span><input id="stereo" type="checkbox"></label>
@@ -435,26 +436,81 @@ function voicesForBeat(i) {
     default: return ['line', 'mouse'];
   }
 }
+
+// Legato crossfade (tempo mode at 100% note length). Each note gets its own
+// oscillator or sample sources and envelope, straight into the voice's
+// panner, and neighbouring notes overlap by XFADE around the beat with
+// complementary fades, so there is no gap. Synth notes start in phase with
+// the note they follow, so at equal pitch and timbre the hand-off is
+// seamless; their fades sum to 1 (equal gain). Sample notes aren't
+// phase-related, so they use equal-power fades.
+const XFADE = 0.03;
+const legatoNotes = new Set();
+let prevBeatNotes = {}; // voice -> { f, s }: synth notes of the previous beat
+function fadeCurve(vol, rising, equalPower) {
+  const n = 64, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (rising ? i : n - 1 - i) / (n - 1) * Math.PI / 2;
+    c[i] = vol * (equalPower ? Math.sin(x) : Math.sin(x) ** 2);
+  }
+  return c;
+}
+function scheduleLegatoNote(v, midi, vol, t0, t1, prev) {
+  const voice = voices[v], p = presetOf(v), a = t0 - XFADE / 2;
+  const env = ac.createGain();
+  env.gain.value = 0;
+  env.gain.setValueCurveAtTime(fadeCurve(vol, true, !!p), a, XFADE);
+  env.gain.setValueCurveAtTime(fadeCurve(vol, false, !!p), t1 - XFADE / 2, XFADE);
+  let srcs, ref = null;
+  if (p) {
+    srcs = startSources(sf2RegionsFor(p, midi), midi, env, a).map(s => s.src);
+  } else {
+    // Start early enough that the phase at t0 matches the previous note's.
+    const f = midiToFreq(midi), osc = ac.createOscillator();
+    const phase = prev ? (prev.f * (t0 - prev.s)) % 1 : 0;
+    const s = t0 - (Math.ceil(f * XFADE / 2) + phase) / f;
+    osc.type = voice.osc.type; osc.frequency.value = f;
+    osc.connect(env); osc.start(s);
+    srcs = [osc]; ref = { f, s };
+  }
+  if (!srcs.length) return null;
+  env.connect(voice.pan);
+  const note = { env, srcs };
+  for (const src of srcs) src.stop(t1 + XFADE / 2 + 0.01);
+  srcs[0].onended = () => { legatoNotes.delete(note); env.disconnect(); };
+  legatoNotes.add(note);
+  return ref;
+}
+
 function scheduler() {
   const beat = 60 / +$('bpm').value;
   while (nextBeatTime < ac.currentTime + 0.1) {
     const dur = beat * +$('noteLen').value;
+    const legato = $('legato').checked && +$('noteLen').value >= 1, notes = {};
     for (const v of voicesForBeat(beatIndex)) {
       const vol = voiceVol(v);
       if (vol <= 0) continue;
       const { osc, gain } = voices[v], p = presetOf(v), midi = voiceMidi(v);
-      if (p) {
+      if (legato) {
+        // Follow this voice's previous note if it had one, else the other voice's.
+        const prev = prevBeatNotes[v] ?? Object.values(prevBeatNotes)[0];
+        const ref = scheduleLegatoNote(v, midi, vol, nextBeatTime, nextBeatTime + dur, prev);
+        if (ref) notes[v] = ref;
+      } else if (p) {
         for (const { src } of startSources(sf2RegionsFor(p, midi), midi, gain, nextBeatTime))
           src.stop(nextBeatTime + dur + 0.05);
       } else {
         osc.frequency.setValueAtTime(midiToFreq(midi), nextBeatTime);
       }
-      gain.gain.setValueAtTime(0, nextBeatTime);
-      gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
-      gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
-      gain.gain.linearRampToValueAtTime(0, nextBeatTime + dur);
+      if (!legato) {
+        gain.gain.setValueAtTime(0, nextBeatTime);
+        gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
+        gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
+        gain.gain.linearRampToValueAtTime(0, nextBeatTime + dur);
+      }
       flashes.push({ voice: v, start: nextBeatTime, end: nextBeatTime + dur });
     }
+    prevBeatNotes = notes;
     nextBeatTime += beat;
     beatIndex++;
   }
@@ -487,6 +543,13 @@ function silenceAll() {
     v.gain.gain.setTargetAtTime(0, t, 0.01);
     releaseHeld(name);
   }
+  for (const n of legatoNotes) {
+    n.env.gain.cancelScheduledValues(t);
+    n.env.gain.setTargetAtTime(0, t, 0.01);
+    for (const src of n.srcs) src.stop(t + 0.1);
+  }
+  legatoNotes.clear();
+  prevBeatNotes = {};
 }
 
 function applyMode() {

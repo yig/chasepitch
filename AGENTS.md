@@ -49,6 +49,11 @@ to change them.
     schedules envelopes per beat, and `voicesForBeat` picks which voices play.
     Changes take effect on the next scheduled beat. `flashes` drives the
     visual pulse.
+    With *Legato crossfade* at 100% note length, `scheduleLegatoNote`
+    instead gives each note its own oscillator or sample sources and
+    envelope, straight into the voice's `pan` (bypassing `gain`). Notes
+    crossfade around each beat, and synth notes start in phase with the note
+    they follow. Pending ones live in `legatoNotes`, which `silenceAll` stops.
 - **Drawing.** `draw()` runs every animation frame. It draws the grid, the
   line and the pointer, rebuilds the readout HTML, and calls
   `updateBeatCue()`. Per-frame audio updates (like the tremolo) belong there.
