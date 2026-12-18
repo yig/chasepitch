@@ -117,7 +117,15 @@
     <label id="glideRow"><span>Glide <span class="tip" tabindex="0" data-tip="Also called portamento. How long the pitch takes to slide to its new value when you move. 0 ms = jumps instantly; larger = smooth swoops between pitches.">?</span></span><span class="row"><input id="glide" type="range" min="0" max="300" step="5" value="20"><output id="glideOut"></output></span></label>
     <label><span>Stereo split <span class="tip" tabindex="0" data-tip="Target in the left ear, pointer in the right. Unavailable while Pan by x is on, since both use the stereo position. Use headphones: the two sounds then never mix in the air, so they can't interfere (no beating or phase cancellation), and each ear hears a clean pitch. You may still notice faint binaural beats for close, low pitches.">?</span></span><input id="stereo" type="checkbox"></label>
     <label><span>Pan by x <span class="tip" tabindex="0" data-tip="Each sound is placed left or right according to its horizontal position: far left = left ear, far right = right ear. Lets you hear where the target is horizontally as well as its pitch. Best with headphones. Turns off Stereo split.">?</span></span><input id="panX" type="checkbox" checked></label>
-    <label id="panRangeRow"><span>Pan range <span class="tip" tabindex="0" data-tip="How far the screen edges pan. 100% = edges are fully in one ear; lower keeps both sounds partly in both ears.">?</span></span><span class="row"><input id="panRange" type="range" min="0" max="1" step="0.05" value="1"><output id="panRangeOut"></output></span></label>
+    <div id="panOpts">
+    <label><span>Pan relative to <span class="tip" tabindex="0" data-tip="Screen: each sound is panned by where it is on the screen. Pointer: your pointer is the center. Its sound stays in the middle, and the target sounds from the left when it is left of the pointer and from the right when it is right of it. Half a screen away is fully to one side.">?</span></span>
+      <select id="panRef">
+        <option value="screen">Screen</option>
+        <option value="pointer">Pointer</option>
+      </select>
+    </label>
+    <label><span>Pan range <span class="tip" tabindex="0" data-tip="How far the screen edges pan. 100% = edges are fully in one ear; lower keeps both sounds partly in both ears.">?</span></span><span class="row"><input id="panRange" type="range" min="0" max="1" step="0.05" value="1"><output id="panRangeOut"></output></span></label>
+    </div>
   </fieldset>
 
   <fieldset>
@@ -245,18 +253,24 @@ function initAudio() {
 }
 
 // Pan by x: each voice is panned by its own x position, scaled by the pan
-// range. Otherwise the optional stereo split puts the target hard left and
+// range. Relative to the pointer, the pointer is the center: it plays in the
+// middle and the target is panned by its offset from the pointer, on the same
+// scale (half a screen = fully to one side). Otherwise the optional stereo split puts the target hard left and
 // the pointer hard right. The two share the panners, so split is disabled
 // while pan by x is on.
 const panByX = () => $('panX').checked;
-const xToPan = x => (2 * (x ?? 0.5) - 1) * +$('panRange').value;
+const xToPan = (x, ref = 0.5) => Math.max(-1, Math.min(1, 2 * (x - ref))) * +$('panRange').value;
 function voicePan(v) {
-  if (panByX()) return xToPan(v === 'line' ? state.lineX : state.mouseX);
+  if (panByX()) {
+    const mx = state.mouseX ?? 0.5;
+    if ($('panRef').value === 'pointer') return v === 'line' ? xToPan(state.lineX, mx) : 0;
+    return xToPan(v === 'line' ? state.lineX : mx);
+  }
   return $('stereo').checked ? (v === 'line' ? -1 : 1) : 0;
 }
 function applyStereo() {
   $('stereo').disabled = panByX();
-  $('panRangeRow').classList.toggle('hidden', !panByX());
+  $('panOpts').classList.toggle('hidden', !panByX());
   if (!ac) return;
   const t = ac.currentTime;
   for (const v of ['line', 'mouse']) voices[v].pan.pan.setTargetAtTime(voicePan(v), t, 0.02);
@@ -634,7 +648,7 @@ for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glid
   $(id).addEventListener('input', updateContinuous);
 for (const v of ['line', 'mouse'])
   $(v + 'Wave').addEventListener('change', () => { applySound(v); updateContinuous(); });
-for (const id of ['stereo', 'panX', 'panRange']) $(id).addEventListener('input', applyStereo);
+for (const id of ['stereo', 'panX', 'panRef', 'panRange']) $(id).addEventListener('input', applyStereo);
 $('sfPick').addEventListener('click', () => $('sfFile').click());
 $('sfFile').addEventListener('change', async e => {
   const f = e.target.files[0];

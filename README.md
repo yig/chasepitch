@@ -43,7 +43,10 @@ Keyboard: **Space** starts/stops the sound, **R** moves the line to a random hei
 `xy.html` is a copy where the line is replaced by a **target point**. Height
 is still pitch, and horizontal position is stereo pan: each voice is panned by
 its own x, so you can hear where the target is left/right as well as its
-pitch. **Pan by x** (on by default) and **Pan range** control this; **Stereo
+pitch. **Pan by x** (on by default) and **Pan range** control this.
+**Pan relative to: Pointer** makes the pointer the center instead of the
+screen: the pointer plays in the middle and the target sounds from the side
+it lies on relative to the pointer; **Stereo
 split** is disabled while pan by x is on, since both use the voices' panners.
 Drag the target to move it in x and y; **R** moves it to a random point.
 
