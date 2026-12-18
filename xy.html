@@ -41,7 +41,7 @@
     padding: 10px 16px; color: var(--muted);
   }
   aside {
-    width: 280px; flex-shrink: 0; overflow-y: auto; background: var(--panel);
+    width: 320px; flex-shrink: 0; overflow-y: auto; background: var(--panel);
     border-left: 1px solid var(--border); padding: 16px;
   }
   h1 { font-size: 16px; margin: 0 0 4px; }
@@ -53,6 +53,7 @@
   input[type=range] { width: 120px; }
   select, input[type=number] { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
   input[type=number] { width: 64px; }
+  label > select { min-width: 0; max-width: 60%; }
   output { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 44px; text-align: right; font-size: 12px; }
   .row { display: flex; align-items: center; gap: 6px; }
   button {
@@ -116,7 +117,7 @@
     <label id="glideRow"><span>Glide <span class="tip" tabindex="0" data-tip="Also called portamento. How long the pitch takes to slide to its new value when you move. 0 ms = jumps instantly; larger = smooth swoops between pitches.">?</span></span><span class="row"><input id="glide" type="range" min="0" max="300" step="5" value="20"><output id="glideOut"></output></span></label>
     <label><span>Stereo split <span class="tip" tabindex="0" data-tip="Target in the left ear, pointer in the right. Unavailable while Pan by x is on, since both use the stereo position. Use headphones: the two sounds then never mix in the air, so they can't interfere (no beating or phase cancellation), and each ear hears a clean pitch. You may still notice faint binaural beats for close, low pitches.">?</span></span><input id="stereo" type="checkbox"></label>
     <label><span>Pan by x <span class="tip" tabindex="0" data-tip="Each sound is placed left or right according to its horizontal position: far left = left ear, far right = right ear. Lets you hear where the target is horizontally as well as its pitch. Best with headphones. Turns off Stereo split.">?</span></span><input id="panX" type="checkbox" checked></label>
-    <label id="panRangeRow"><span>Pan range <span class="tip" tabindex="0" data-tip="How far the screen edges pan. 100% = edges are fully in one ear; lower keeps both sounds partly in both ears.">?</span></span><span class="row"><input id="panRange" type="range" style="width:96px" min="0" max="1" step="0.05" value="1"><output id="panRangeOut"></output></span></label>
+    <label id="panRangeRow"><span>Pan range <span class="tip" tabindex="0" data-tip="How far the screen edges pan. 100% = edges are fully in one ear; lower keeps both sounds partly in both ears.">?</span></span><span class="row"><input id="panRange" type="range" min="0" max="1" step="0.05" value="1"><output id="panRangeOut"></output></span></label>
   </fieldset>
 
   <fieldset>
