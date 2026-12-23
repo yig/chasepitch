@@ -64,6 +64,8 @@ cues can share a direction. Each mapped cue has its own settings, including
 | Volume | Range in dB between the quiet and loud ends. |
 | Vowel | The vowel at each end, and **Even out loudness**, which keeps vowel changes from also being volume changes. |
 
+Drag the target to move it, or click it (or press **R**) for a random one.
+
 It starts as pitch on up/down and pan on left/right, like `xy.html`. Both
 voices default to sawtooth, because vowels need overtones to shape: they're
 inaudible on a sine and weak on a triangle. Vowels are also clearer on low

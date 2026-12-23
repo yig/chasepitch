@@ -91,7 +91,7 @@
 
 <aside>
   <h1>Mapped Cues</h1>
-  <p class="hint">Choose what up/down and left/right sound like. The <span style="color:var(--line)">target</span> point plays the sound of its position; your <span style="color:var(--mouse)">pointer</span> plays another. Drag the target to move it.</p>
+  <p class="hint">Choose what up/down and left/right sound like. The <span style="color:var(--line)">target</span> point plays the sound of its position; your <span style="color:var(--mouse)">pointer</span> plays another. Drag the target to move it, or click it for a random one.</p>
 
   <button id="toggle" class="primary">Start sound</button>
 
@@ -223,7 +223,7 @@
     </label>
   </fieldset>
 
-  <p class="hint">Keys: Space = start/stop, R = random target, T = toggle mode.</p>
+  <p class="hint">Keys: Space = start/stop, R or click the target = random target, T = toggle mode.</p>
 </aside>
 
 <div id="tooltip" class="hidden"></div>
@@ -839,7 +839,14 @@ function setPointer(e) {
   state.mouseX = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
   state.mouseY = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
 }
-const nearTarget = () => Math.hypot((state.mouseX - state.lineX) * W, (state.mouseY - state.lineY) * H) < 14;
+// Uses the drawn position, which differs from the raw one when pitch snaps.
+const nearTarget = () => {
+  const p = drawPos('line');
+  return Math.hypot(state.mouseX * W - p.x, state.mouseY * H - p.y) < 14;
+};
+// Pressing the target starts a click; moving more than a few pixels turns it
+// into a drag. Released without dragging, it picks a random target.
+let targetPress = null; // { x, y } where the target was pressed
 canvas.addEventListener('pointermove', e => {
   setPointer(e); state.hovering = true;
   if (state.draggingLine) { state.lineX = state.mouseX; state.lineY = state.mouseY; }
@@ -848,12 +855,19 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
+  if (targetPress && Math.hypot(e.clientX - targetPress.x, e.clientY - targetPress.y) > 4) {
+    targetPress = null; state.draggingLine = true;
+  }
   setPointer(e); state.hovering = true; state.pressed = true;
-  if (nearTarget()) state.draggingLine = true;
+  targetPress = nearTarget() ? { x: e.clientX, y: e.clientY } : null;
   moved();
 });
-const release = () => { state.pressed = false; state.draggingLine = false; updateContinuous(); };
-canvas.addEventListener('pointerup', release);
+const release = () => { state.pressed = false; state.draggingLine = false; targetPress = null; updateContinuous(); };
+canvas.addEventListener('pointerup', () => {
+  const clicked = targetPress !== null;
+  release();
+  if (clicked) $('randomLine').click();
+});
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('pointerleave', e => {
   if (e.pointerType !== 'mouse' || !state.pressed) state.hovering = false;
