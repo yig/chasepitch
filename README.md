@@ -50,6 +50,25 @@ it lies on relative to the pointer; **Stereo
 split** is disabled while pan by x is on, since both use the voices' panners.
 Drag the target to move it in x and y; **R** moves it to a random point.
 
+## Mapped cues variant (`map.html`)
+
+`map.html` is a copy of `xy.html` where you choose what each direction sounds
+like. Under **Mapping**, set each cue to up/down, left/right or off. Several
+cues can share a direction. Each mapped cue has its own settings, including
+**Reverse**:
+
+| Cue | Settings |
+|---|---|
+| Pitch | Lowest and highest note, snap, note grid. When off, both voices play a **Fixed note**. |
+| Pan | Relative to screen or pointer, range. |
+| Volume | Range in dB between the quiet and loud ends. |
+| Vowel | The vowel at each end, and **Even out loudness**, which keeps vowel changes from also being volume changes. |
+
+It starts as pitch on up/down and pan on left/right, like `xy.html`. Both
+voices default to sawtooth, because vowels need overtones to shape: they're
+inaudible on a sine and weak on a triangle. Vowels are also clearer on low
+notes, so try lowering **Highest note** when combining pitch and vowel.
+
 ## Files
 
 - `index.html`: the whole demo (UI, audio engine, drawing).

@@ -69,6 +69,17 @@ to change them.
   overrides. The canvas reads them with `css('--name')`. Add new colors as
   tokens in both blocks.
 
+## How map.html differs
+
+`map.html` started as a copy of `xy.html`. Cues are listed in `CUES`; `cuePos(cue, voice)` gives
+0..1 along the cue's range (null when off), and `voiceMidi`, `voicePan`,
+`voiceDb` and `voiceFormants` turn that into sound values. To add a cue, add
+its `<name>Axis` select, `<name>Rev` checkbox and `<name>Opts` container, then
+apply it in `applyCues()`. After the envelope, each voice runs
+`gain → bus → (dry | formants → wet) → level → pan → master`; legato notes
+join at `bus`. The compressor is only a limiter there, so that it doesn't
+flatten the volume cue.
+
 ## Gotchas
 
 - An `AudioContext` can only start after a user gesture. Every audio path
