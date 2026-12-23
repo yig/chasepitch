@@ -66,6 +66,12 @@ cues can share a direction. Each mapped cue has its own settings, including
 
 Drag the target to move it, or click it (or press **R**) for a random one.
 
+The part of the address after `#` always holds every setting and the target
+position. Send the address, or press **Copy link to these settings**, and it
+opens the same way for someone else. They need to be able to reach the page:
+a `localhost` link only works for people serving this folder themselves on the
+same port. A SoundFont you loaded by hand isn't included in the link.
+
 It starts as pitch on up/down and pan on left/right, like `xy.html`. Both
 voices default to sawtooth, because vowels need overtones to shape: they're
 inaudible on a sine and weak on a triangle. Vowels are also clearer on low

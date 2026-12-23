@@ -80,6 +80,10 @@ apply it in `applyCues()`. After the envelope, each voice runs
 join at `bus`. The compressor is only a limiter there, so that it doesn't
 flatten the volume cue.
 
+Every control in the panel is saved in the URL hash under its element id
+(`settingsHash`, `readLink`), so renaming an id or a select value breaks
+links people have already shared.
+
 ## Gotchas
 
 - An `AudioContext` can only start after a user gesture. Every audio path
