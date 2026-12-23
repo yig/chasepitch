@@ -7,7 +7,15 @@ the line to a new height.
 
 Part of the ShapeSonic2 demos.
 
-## Running it
+## Try it online
+
+- [Relative pitch](https://yig.github.io/chasepitch/): match a line's pitch.
+- [Pitch + pan](https://yig.github.io/chasepitch/xy.html): find a point by pitch and stereo position.
+- [Mapped cues](https://yig.github.io/chasepitch/map.html): choose what each direction sounds like, from pitch, pan, volume and vowel.
+
+Headphones are best for anything that uses stereo.
+
+## Running it locally
 
 There's no build step, but you need a local web server: browsers block
 `fetch()` of the bundled SoundFont from a `file://` page.
@@ -68,9 +76,9 @@ Drag the target to move it, or click it (or press **R**) for a random one.
 
 The part of the address after `#` always holds every setting and the target
 position. Send the address, or press **Copy link to these settings**, and it
-opens the same way for someone else. They need to be able to reach the page:
-a `localhost` link only works for people serving this folder themselves on the
-same port. A SoundFont you loaded by hand isn't included in the link.
+opens the same way for someone else. Share links from the
+[online version](https://yig.github.io/chasepitch/map.html): a `localhost`
+link only works for people serving this folder themselves on the same port. A SoundFont you loaded by hand isn't included in the link.
 
 It starts as pitch on up/down and pan on left/right, like `xy.html`. Both
 voices default to sawtooth, because vowels need overtones to shape: they're
