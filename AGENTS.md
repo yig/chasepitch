@@ -82,6 +82,10 @@ copy of every envelope (`noiseEnv`), so schedule both whenever you add a note
 path. The compressor is only a limiter there, so that it doesn't
 flatten the volume cue.
 
+With *Start notes with l/r* in tempo mode, `scheduleOnset` automates the mouth
+shape (`mouthParams`) for each note, and `applyCues` leaves those parameters
+alone until it is turned off.
+
 Every control in the panel is saved in the URL hash under its element id
 (`settingsHash`, `readLink`), so renaming an id or a select value breaks
 links people have already shared.

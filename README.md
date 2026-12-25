@@ -80,7 +80,10 @@ mostly by the first two. At 0% strength, L to R changes only the third and
 leaves the vowel's first two alone, except that r lowers a very high second
 one (as in "ee"). At 100% all three belong to the l or r, and the vowel is gone.
 A held l is harder to recognize than a held r, because in speech much of what
-identifies an l is the movement into the next vowel.
+identifies an l is the movement into the next vowel. In tempo mode, **Start
+notes with l/r** adds that movement: every note goes from the l or r into the
+vowel, as in "la" and "ra" ("ah" if Vowel is off). Then **Strength** doesn't
+apply, because the consonant and the vowel take turns.
 
 Drag the target to move it, or click it (or press **R**) for a random one.
 

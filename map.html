@@ -184,6 +184,8 @@
   <fieldset id="lrOpts">
     <legend>L to R</legend>
     <label><span>Reverse <span class="tip" tabindex="0" data-tip="Normally the bottom or left is l and the top or right is r. Reversed, they swap.">?</span></span><input id="lrRev" type="checkbox"></label>
+    <label id="lrOnsetRow"><span>Start notes with l/r <span class="tip" tabindex="0" data-tip="Each note starts on the l or r and slides into the vowel, like “la” or “ra”, instead of holding the l or r. This is how speech does it, and makes l and r much easier to tell apart. The vowel is “ah” when Vowel is off. Movements are heard from the next note.">?</span></span><input id="lrOnset" type="checkbox"></label>
+    <label id="lrOnsetLenRow"><span>l/r length <span class="tip" tabindex="0" data-tip="Time from the start of the note until the vowel is reached. The first half holds the l or r, and the second half slides. Shortened if needed to fit in the note.">?</span></span><span class="row"><input id="lrOnsetLen" type="range" min="40" max="400" step="10" value="160"><output id="lrOnsetLenOut"></output></span></label>
     <label id="lrMixRow"><span>Strength <span class="tip" tabindex="0" data-tip="Vowels and l/r both need the tongue, so they compete. 0%: the vowel stays clear and is only colored by l or r. 100%: a full l or r, and the vowel can no longer be heard. In between is a compromise.">?</span></span><span class="row"><input id="lrMix" type="range" min="0" max="1" step="0.05" value="0.5"><output id="lrMixOut"></output></span></label>
   </fieldset>
 
@@ -394,14 +396,14 @@ const FORMANT_BW = [80, 100, 140, 200]; // bandwidths, Hz
 // values. An r also caps F2, which has to stay below its low F3.
 const LR = { f1: 360, f2: 1100, f3: [2800, 1600], rMaxF2: 1350 };
 const mixFreq = (a, b, u) => a * Math.pow(b / a, u);
+function vowelShape(u) {
+  const a = VOWELS[$('vowelA').value], b = VOWELS[$('vowelB').value];
+  return a.map((f, i) => mixFreq(f, b[i], u));
+}
 function voiceFormants(v) {
   const u = cuePos('vowel', v), r = cuePos('lr', v);
   if (u === null && r === null) return null;
-  let f1 = LR.f1, f2 = LR.f2, f3;
-  if (u !== null) {
-    const a = VOWELS[$('vowelA').value], b = VOWELS[$('vowelB').value];
-    [f1, f2, f3] = a.map((f, i) => mixFreq(f, b[i], u));
-  }
+  let [f1, f2, f3] = u === null ? [LR.f1, LR.f2] : vowelShape(u);
   if (r !== null) {
     const k = +$('lrMix').value; // no effect when the vowel is off
     f1 = mixFreq(f1, LR.f1, k);
@@ -410,6 +412,32 @@ function voiceFormants(v) {
     f3 = mixFreq(...LR.f3, r);
   }
   return [f1, f2, f3, 3500];
+}
+// "la"/"ra" notes (tempo mode): each note holds the full l or r, then slides
+// into the vowel. Only the starting F3 depends on the l/r position; timing is
+// the same for both, so the cue stays one-dimensional.
+const lrOnsetOn = () => mapped('lr') && $('lrOnset').checked && $('mode').value === 'tempo' && state.running;
+const mouthParams = voice => [voice.dry.gain, voice.wet.gain, voice.noiseFit.gain, ...voice.formants.flatMap(f => [f.frequency, f.Q])];
+function scheduleOnset(v, t0, dur, legato) {
+  const voice = voices[v], u = cuePos('vowel', v), STEPS = 8;
+  const from = [LR.f1, LR.f2, mixFreq(...LR.f3, cuePos('lr', v)), 3500];
+  const to = [...(u === null ? VOWELS.ah : vowelShape(u)), 3500];
+  const len = Math.min(+$('lrOnsetLen').value / 1000, 0.7 * dur);
+  // Parameter values at x = 0 (consonant) .. 1 (vowel), as in mouthParams.
+  const shape = x => {
+    const fs = from.map((f, i) => mixFreq(f, to[i], x)), { wet, fit } = mouthLevels(v, fs);
+    return [0, wet, fit, ...fs.flatMap((f, i) => [f, 20 * Math.log10(f / FORMANT_BW[i])])];
+  };
+  const shapes = Array.from({ length: STEPS + 1 }, (_, i) => shape(i / STEPS));
+  mouthParams(voice).forEach((param, j) => {
+    // Overlapping notes share the filters, so move them back during the
+    // crossfade; otherwise the voice is silent here and they can jump.
+    if (legato) param.setTargetAtTime(shapes[0][j], t0 - XFADE / 2, XFADE / 6);
+    param.setValueAtTime(shapes[0][j], legato ? t0 + XFADE / 2 : t0);
+    const hold = Math.max(t0 + len / 2, legato ? t0 + XFADE / 2 : t0), end = Math.max(t0 + len, hold + 0.01);
+    shapes.forEach((values, i) => param.linearRampToValueAtTime(values[j], hold + (end - hold) * i / STEPS));
+  });
+  voice.onset = true;
 }
 // Amplitude of harmonic k of a sound (instruments: assume sawtooth-like).
 function harmonicAmp(wave, k) {
@@ -476,7 +504,8 @@ function mouthLevels(v, fs) {
   };
 }
 
-// Every cue but pitch follows positions live in both playback modes.
+// Every cue but pitch follows positions live in both playback modes, except the
+// mouth shape when notes start with l/r.
 function applyCues() {
   if (!ac) return;
   const t = ac.currentTime, set = (param, x) => param.setTargetAtTime(x, t, 0.02);
@@ -487,6 +516,11 @@ function applyCues() {
     set(voice.level.gain, Math.pow(10, voiceDb(v) / 20));
     set(voice.tone.gain, Math.cos(breath));
     set(voice.breath.gain, Math.sin(breath));
+    if (lrOnsetOn()) continue; // the mouth shape is scheduled per note instead
+    if (voice.onset) {
+      for (const param of mouthParams(voice)) param.cancelScheduledValues(t);
+      voice.onset = false;
+    }
     set(voice.dry.gain, fs ? 0 : 1);
     set(voice.wet.gain, wet);
     set(voice.noiseFit.gain, fit);
@@ -501,7 +535,10 @@ function updatePanel() {
   for (const c of CUES) $(c + 'Opts').classList.toggle('hidden', !mapped(c));
   $('fixedRow').classList.toggle('hidden', mapped('pitch'));
   $('mouthOpts').classList.toggle('hidden', !mapped('vowel') && !mapped('lr'));
-  $('lrMixRow').classList.toggle('hidden', !mapped('vowel'));
+  const tempo = $('mode').value === 'tempo', onset = tempo && $('lrOnset').checked;
+  $('lrOnsetRow').classList.toggle('hidden', !tempo);
+  $('lrOnsetLenRow').classList.toggle('hidden', !onset);
+  $('lrMixRow').classList.toggle('hidden', !mapped('vowel') || onset);
   $('stereo').disabled = mapped('pan');
   const dull = ['line', 'mouse'].filter(v => ['sine', 'triangle'].includes($(v + 'Wave').value));
   $('vowelWarn').textContent = dull.length
@@ -731,6 +768,7 @@ function scheduler() {
       const vol = voiceVol(v);
       if (vol <= 0) continue;
       const { osc, gain, noiseEnv } = voices[v], p = presetOf(v), midi = voiceMidi(v);
+      if (lrOnsetOn()) scheduleOnset(v, nextBeatTime, dur, legato);
       if (legato) {
         // Follow this voice's previous note if it had one, else the other voice's.
         const prev = prevBeatNotes[v] ?? Object.values(prevBeatNotes)[0];
@@ -799,6 +837,8 @@ function silenceAll() {
 function applyMode() {
   clearInterval(schedTimer); schedTimer = null;
   silenceAll();
+  applyCues();
+  updatePanel();
   flashes.length = 0;
   const tempo = $('mode').value === 'tempo';
   $('tempoOpts').classList.toggle('hidden', !tempo);
@@ -1052,6 +1092,7 @@ function bindOutputs() {
     lineVol: v => Math.round(v * 100) + '%', mouseVol: v => Math.round(v * 100) + '%',
     lo: v => midiName(+v), hi: v => midiName(+v), fixedNote: v => midiName(+v),
     volRange: v => `${v} dB`,
+    lrOnsetLen: v => `${v} ms`,
     lrMix: v => Math.round(v * 100) + '%',
     breathMax: v => Math.round(v * 100) + '%',
     panRange: v => Math.round(v * 100) + '%',
@@ -1084,6 +1125,7 @@ for (const v of ['line', 'mouse'])
   $(v + 'Wave').addEventListener('change', () => { delete pendingWave[v]; applySound(v); updatePanel(); moved(); });
 for (const id of ['lo', 'hi', 'snap', 'fixedNote', 'stereo', 'panRef', 'panRange', 'volRange', 'vowelA', 'vowelB', 'vowelLevel', 'lrMix', 'breathMax'])
   $(id).addEventListener('input', moved);
+$('lrOnset').addEventListener('input', () => { updatePanel(); moved(); });
 for (const c of CUES) for (const id of [c + 'Axis', c + 'Rev'])
   $(id).addEventListener('input', () => { updatePanel(); moved(); });
 $('sfPick').addEventListener('click', () => $('sfFile').click());
