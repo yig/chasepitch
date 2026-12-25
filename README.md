@@ -11,7 +11,7 @@ Part of the ShapeSonic2 demos.
 
 - [Relative pitch](https://yig.github.io/chasepitch/): match a line's pitch.
 - [Pitch + pan](https://yig.github.io/chasepitch/xy.html): find a point by pitch and stereo position.
-- [Mapped cues](https://yig.github.io/chasepitch/map.html): choose what each direction sounds like, from pitch, pan, volume and vowel.
+- [Mapped cues](https://yig.github.io/chasepitch/map.html): choose what each direction sounds like, from pitch, pan, volume, vowel and L to R.
 
 Headphones are best for anything that uses stereo.
 
@@ -71,6 +71,15 @@ cues can share a direction. Each mapped cue has its own settings, including
 | Pan | Relative to screen or pointer, range. |
 | Volume | Range in dB between the quiet and loud ends. |
 | Vowel | The vowel at each end, and **Even out loudness**, which keeps vowel changes from also being volume changes. |
+| L to R | Glides from an l to an r. Also uses **Even out loudness**. With Vowel on, **Strength** sets how far it overrides the vowel. |
+
+L to R and Vowel only partly conflict. The ear tells l from r mostly by the
+third resonance of the mouth (high for l, low for r), and tells vowels apart
+mostly by the first two. At 0% strength, L to R changes only the third and
+leaves the vowel's first two alone, except that r lowers a very high second
+one (as in "ee"). At 100% all three belong to the l or r, and the vowel is gone.
+A held l is harder to recognize than a held r, because in speech much of what
+identifies an l is the movement into the next vowel.
 
 Drag the target to move it, or click it (or press **R**) for a random one.
 

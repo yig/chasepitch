@@ -136,6 +136,9 @@
     <label><span>Vowel <span class="tip" tabindex="0" data-tip="Filters the sound like a mouth changing shape, so it glides from one vowel to another. Off: the plain sound.">?</span></span>
       <select id="vowelAxis"><option value="y">Up / down</option><option value="x">Left / right</option><option value="off" selected>Off</option></select>
     </label>
+    <label><span>L to R <span class="tip" tabindex="0" data-tip="Glides from an l sound (as in “fall”) to an r sound (as in “far”), like curling your tongue back. Can be combined with Vowel. Off: no l or r.">?</span></span>
+      <select id="lrAxis"><option value="y">Up / down</option><option value="x">Left / right</option><option value="off" selected>Off</option></select>
+    </label>
   </fieldset>
 
   <fieldset>
@@ -173,7 +176,17 @@
     <label><span>Reverse <span class="tip" tabindex="0" data-tip="Swap which end each vowel is at.">?</span></span><input id="vowelRev" type="checkbox"></label>
     <label><span>Bottom / left <span class="tip" tabindex="0" data-tip="The vowel at the bottom or left edge of the screen (top or right if reversed).">?</span></span><select id="vowelA"><option value="ee">ee (beet)</option><option value="ih">ih (bit)</option><option value="eh">eh (bet)</option><option value="ae">a (bat)</option><option value="ah" selected>ah (father)</option><option value="aw">aw (bought)</option><option value="uu">oo (book)</option><option value="oo">oo (boot)</option><option value="uh">uh (but)</option></select></label>
     <label><span>Top / right <span class="tip" tabindex="0" data-tip="The vowel at the top or right edge of the screen (bottom or left if reversed). Positions in between blend the two mouth shapes.">?</span></span><select id="vowelB"><option value="ee" selected>ee (beet)</option><option value="ih">ih (bit)</option><option value="eh">eh (bet)</option><option value="ae">a (bat)</option><option value="ah">ah (father)</option><option value="aw">aw (bought)</option><option value="uu">oo (book)</option><option value="oo">oo (boot)</option><option value="uh">uh (but)</option></select></label>
-    <label><span>Even out loudness <span class="tip" tabindex="0" data-tip="Some vowels are naturally louder than others. This compensates, so you hear the vowel change and not a volume change. The match is estimated for sampled instruments.">?</span></span><input id="vowelLevel" type="checkbox" checked></label>
+  </fieldset>
+
+  <fieldset id="lrOpts">
+    <legend>L to R</legend>
+    <label><span>Reverse <span class="tip" tabindex="0" data-tip="Normally the bottom or left is l and the top or right is r. Reversed, they swap.">?</span></span><input id="lrRev" type="checkbox"></label>
+    <label id="lrMixRow"><span>Strength <span class="tip" tabindex="0" data-tip="Vowels and l/r both need the tongue, so they compete. 0%: the vowel stays clear and is only colored by l or r. 100%: a full l or r, and the vowel can no longer be heard. In between is a compromise.">?</span></span><span class="row"><input id="lrMix" type="range" min="0" max="1" step="0.05" value="0.5"><output id="lrMixOut"></output></span></label>
+  </fieldset>
+
+  <fieldset id="mouthOpts">
+    <legend>Vowel and L to R</legend>
+    <label><span>Even out loudness <span class="tip" tabindex="0" data-tip="Some mouth shapes are naturally louder than others. This compensates, so you hear the vowel or l/r change and not a volume change. The match is estimated for sampled instruments.">?</span></span><input id="vowelLevel" type="checkbox" checked></label>
     <p id="vowelWarn" class="hint" style="margin: 4px 0 8px"></p>
   </fieldset>
 
@@ -250,10 +263,10 @@ const state = {
 };
 
 // ---- Cue mapping ----
-// Each cue (pitch, pan, vol, vowel) reads one axis, or is off. cuePos gives a
+// Each cue (pitch, pan, vol, vowel, lr) reads one axis, or is off. cuePos gives a
 // voice's position along a cue's range: 0 (bottom/left) .. 1 (top/right),
 // flipped by Reverse, or null when the cue is off.
-const CUES = ['pitch', 'pan', 'vol', 'vowel'];
+const CUES = ['pitch', 'pan', 'vol', 'vowel', 'lr'];
 const axisOf = c => $(c + 'Axis').value;
 const mapped = c => axisOf(c) !== 'off';
 function posToCue(c, p) { // p: screen position on the cue's axis, 0 = left/top
@@ -301,7 +314,7 @@ function makeVoice(v) {
   const osc = ac.createOscillator(), oscGain = ac.createGain(), gain = ac.createGain();
   gain.gain.value = 0;
   const pan = ac.createStereoPanner();
-  // After the envelope: gain → dry (plain) or formants → wet (vowel) → level
+  // After the envelope: gain → dry (plain) or formants → wet (vowel, l/r) → level
   // (volume cue) → pan. Legato notes join at `gain`'s output, on `bus`.
   const bus = ac.createGain(), dry = ac.createGain(), wet = ac.createGain(), level = ac.createGain();
   wet.gain.value = 0;
@@ -353,11 +366,29 @@ const VOWELS = {
   uu: [440, 1020, 2240], oo: [300, 870, 2240], uh: [640, 1190, 2390],
 };
 const FORMANT_BW = [80, 100, 140, 200]; // bandwidths, Hz
+// L to R cue: English l and r have nearly the same F1 and F2, and differ mainly
+// in F3, which is high for l and drops close to F2 for r. Vowels differ mainly
+// in F1 and F2, so both cues can be on at once: l/r sets F3, and lrMix sets how
+// far F1 and F2 are pulled from the vowel to the consonant. Approximate adult
+// values. An r also caps F2, which has to stay below its low F3.
+const LR = { f1: 360, f2: 1100, f3: [2800, 1600], rMaxF2: 1350 };
+const mixFreq = (a, b, u) => a * Math.pow(b / a, u);
 function voiceFormants(v) {
-  const u = cuePos('vowel', v);
-  if (u === null) return null;
-  const a = VOWELS[$('vowelA').value], b = VOWELS[$('vowelB').value];
-  return [...a.map((f, i) => f * Math.pow(b[i] / f, u)), 3500];
+  const u = cuePos('vowel', v), r = cuePos('lr', v);
+  if (u === null && r === null) return null;
+  let f1 = LR.f1, f2 = LR.f2, f3;
+  if (u !== null) {
+    const a = VOWELS[$('vowelA').value], b = VOWELS[$('vowelB').value];
+    [f1, f2, f3] = a.map((f, i) => mixFreq(f, b[i], u));
+  }
+  if (r !== null) {
+    const k = +$('lrMix').value; // no effect when the vowel is off
+    f1 = mixFreq(f1, LR.f1, k);
+    f2 = mixFreq(f2, LR.f2, k);
+    f2 = mixFreq(f2, Math.min(f2, LR.rMaxF2), r);
+    f3 = mixFreq(...LR.f3, r);
+  }
+  return [f1, f2, f3, 3500];
 }
 // Amplitude of harmonic k of a sound (instruments: assume sawtooth-like).
 function harmonicAmp(wave, k) {
@@ -367,7 +398,7 @@ function harmonicAmp(wave, k) {
   return 1 / k;
 }
 // Gain that gives the filtered sound the same power as the plain one.
-function vowelGain(v, fs) {
+function formantGain(v, fs) {
   if (!$('vowelLevel').checked) return 1;
   const f0 = midiToFreq(voiceMidi(v)), wave = $(v + 'Wave').value;
   let plain = 0, shaped = 0;
@@ -383,7 +414,7 @@ function vowelGain(v, fs) {
   return Math.min(10, Math.sqrt(plain / shaped));
 }
 
-// Pan, volume and vowel follow positions live in both playback modes.
+// Pan, volume, vowel and l/r follow positions live in both playback modes.
 function applyCues() {
   if (!ac) return;
   const t = ac.currentTime, set = (param, x) => param.setTargetAtTime(x, t, 0.02);
@@ -392,7 +423,7 @@ function applyCues() {
     set(voice.pan.pan, voicePan(v));
     set(voice.level.gain, Math.pow(10, voiceDb(v) / 20));
     set(voice.dry.gain, fs ? 0 : 1);
-    set(voice.wet.gain, fs ? vowelGain(v, fs) : 0);
+    set(voice.wet.gain, fs ? formantGain(v, fs) : 0);
     if (fs) voice.formants.forEach((f, i) => {
       set(f.frequency, fs[i]);
       set(f.Q, 20 * Math.log10(fs[i] / FORMANT_BW[i])); // lowpass Q is in dB
@@ -403,10 +434,12 @@ function applyCues() {
 function updatePanel() {
   for (const c of CUES) $(c + 'Opts').classList.toggle('hidden', !mapped(c));
   $('fixedRow').classList.toggle('hidden', mapped('pitch'));
+  $('mouthOpts').classList.toggle('hidden', !mapped('vowel') && !mapped('lr'));
+  $('lrMixRow').classList.toggle('hidden', !mapped('vowel'));
   $('stereo').disabled = mapped('pan');
   const dull = ['line', 'mouse'].filter(v => ['sine', 'triangle'].includes($(v + 'Wave').value));
   $('vowelWarn').textContent = dull.length
-    ? `Vowels need a sound with strong overtones. Set the ${dull.map(v => v === 'line' ? 'target' : 'pointer').join(' and ')} voice to sawtooth to hear them clearly.` : '';
+    ? `Vowels and l/r need a sound with strong overtones. Set the ${dull.map(v => v === 'line' ? 'target' : 'pointer').join(' and ')} voice to sawtooth to hear them clearly.` : '';
   $('vowelWarn').classList.toggle('hidden', !dull.length);
 }
 // Positions or settings changed: pitch and voice volume follow immediately in
@@ -736,6 +769,7 @@ function edgeLabel(axis, end) { // end: 0 = left/top, 1 = right/bottom
   const names = {
     pitch: ['low pitch', 'high pitch'], pan: ['left ear', 'right ear'], vol: ['quiet', 'loud'],
     vowel: [$('vowelA'), $('vowelB')].map(s => `“${s.selectedOptions[0].text.split(' ')[0]}”`),
+    lr: ['“l” sound', '“r” sound'],
   };
   return CUES.filter(c => axisOf(c) === axis).map(c => names[c][Math.round(posToCue(c, end))]).join(', ');
 }
@@ -819,6 +853,7 @@ function draw() {
     }
     if (mapped('vol')) parts.push(`${voiceDb(v).toFixed(1)} dB`);
     if (mapped('vowel')) parts.push(`vowel ${Math.round(cuePos('vowel', v) * 100)}%`);
+    if (mapped('lr')) parts.push(`l→r ${Math.round(cuePos('lr', v) * 100)}%`);
     return parts.join(' · ');
   };
   let html = `<div><span class="sw" style="background:${colLine}"></span>Target: ${describe('line')}</div>`;
@@ -828,6 +863,7 @@ function draw() {
     if (mapped('pitch')) diffs.push(`${signed(voiceMidi('mouse') - voiceMidi('line'), 2)} semitones`);
     if (mapped('vol')) diffs.push(`${signed(voiceDb('mouse') - voiceDb('line'), 1)} dB`);
     if (mapped('vowel')) diffs.push(`vowel ${signed(100 * (cuePos('vowel', 'mouse') - cuePos('vowel', 'line')), 0)}%`);
+    if (mapped('lr')) diffs.push(`l→r ${signed(100 * (cuePos('lr', 'mouse') - cuePos('lr', 'line')), 0)}%`);
     if (diffs.length) html += `<div style="color:${muted}">Difference: ${diffs.join(' · ')}</div>`;
     if (mapped('pitch')) html += `<div style="color:${muted}">Acoustic beating: ${Math.abs(midiToFreq(voiceMidi('mouse')) - midiToFreq(voiceMidi('line'))).toFixed(1)} Hz</div>`;
     const cue = beatCue();
@@ -938,6 +974,7 @@ function bindOutputs() {
     lineVol: v => Math.round(v * 100) + '%', mouseVol: v => Math.round(v * 100) + '%',
     lo: v => midiName(+v), hi: v => midiName(+v), fixedNote: v => midiName(+v),
     volRange: v => `${v} dB`,
+    lrMix: v => Math.round(v * 100) + '%',
     panRange: v => Math.round(v * 100) + '%',
     beatRate: v => `${v} Hz/st`, beatWindow: v => `${v} st`, beatDepth: v => Math.round(v * 100) + '%',
   };
@@ -966,7 +1003,7 @@ for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glid
   $(id).addEventListener('input', updateContinuous);
 for (const v of ['line', 'mouse'])
   $(v + 'Wave').addEventListener('change', () => { delete pendingWave[v]; applySound(v); updatePanel(); moved(); });
-for (const id of ['lo', 'hi', 'snap', 'fixedNote', 'stereo', 'panRef', 'panRange', 'volRange', 'vowelA', 'vowelB', 'vowelLevel'])
+for (const id of ['lo', 'hi', 'snap', 'fixedNote', 'stereo', 'panRef', 'panRange', 'volRange', 'vowelA', 'vowelB', 'vowelLevel', 'lrMix'])
   $(id).addEventListener('input', moved);
 for (const c of CUES) for (const id of [c + 'Axis', c + 'Rev'])
   $(id).addEventListener('input', () => { updatePanel(); moved(); });
