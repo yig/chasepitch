@@ -76,8 +76,10 @@ to change them.
 `voiceDb` and `voiceFormants` turn that into sound values. To add a cue, add
 its `<name>Axis` select, `<name>Rev` checkbox and `<name>Opts` container, then
 apply it in `applyCues()`. After the envelope, each voice runs
-`gain → bus → (dry | formants → wet) → level → pan → master`; legato notes
-join at `bus`. The compressor is only a limiter there, so that it doesn't
+`gain → bus → tone → mix → (dry | formants → wet) → level → pan → master`;
+legato notes join at `bus`. The breath cue's noise joins at `mix` and has its own
+copy of every envelope (`noiseEnv`), so schedule both whenever you add a note
+path. The compressor is only a limiter there, so that it doesn't
 flatten the volume cue.
 
 Every control in the panel is saved in the URL hash under its element id

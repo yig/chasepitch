@@ -139,6 +139,9 @@
     <label><span>L to R <span class="tip" tabindex="0" data-tip="Glides from an l sound (as in “fall”) to an r sound (as in “far”), like curling your tongue back. Can be combined with Vowel. Off: no l or r.">?</span></span>
       <select id="lrAxis"><option value="y">Up / down</option><option value="x">Left / right</option><option value="off" selected>Off</option></select>
     </label>
+    <label><span>Breathiness <span class="tip" tabindex="0" data-tip="Glides from a clear voice to a breathy one, and on to a whisper. Combines with everything else, though a whisper has no pitch. Most voice-like with Vowel or L to R on. Off: no breath.">?</span></span>
+      <select id="breathAxis"><option value="y">Up / down</option><option value="x">Left / right</option><option value="off" selected>Off</option></select>
+    </label>
   </fieldset>
 
   <fieldset>
@@ -188,6 +191,12 @@
     <legend>Vowel and L to R</legend>
     <label><span>Even out loudness <span class="tip" tabindex="0" data-tip="Some mouth shapes are naturally louder than others. This compensates, so you hear the vowel or l/r change and not a volume change. The match is estimated for sampled instruments.">?</span></span><input id="vowelLevel" type="checkbox" checked></label>
     <p id="vowelWarn" class="hint" style="margin: 4px 0 8px"></p>
+  </fieldset>
+
+  <fieldset id="breathOpts">
+    <legend>Breathiness</legend>
+    <label><span>Reverse <span class="tip" tabindex="0" data-tip="Normally up or right is breathier. Reversed, up or right is clearer.">?</span></span><input id="breathRev" type="checkbox"></label>
+    <label><span>Most breath <span class="tip" tabindex="0" data-tip="How breathy the breathy end is. 100% is a pure whisper, where the pitch disappears. Lower values keep some of the note, so you can still follow its pitch.">?</span></span><span class="row"><input id="breathMax" type="range" min="0.1" max="1" step="0.05" value="0.8"><output id="breathMaxOut"></output></span></label>
   </fieldset>
 
   <fieldset>
@@ -263,10 +272,10 @@ const state = {
 };
 
 // ---- Cue mapping ----
-// Each cue (pitch, pan, vol, vowel, lr) reads one axis, or is off. cuePos gives a
-// voice's position along a cue's range: 0 (bottom/left) .. 1 (top/right),
+// Each cue (pitch, pan, vol, vowel, lr, breath) reads one axis, or is off.
+// cuePos gives a voice's position along a cue's range: 0 (bottom/left) .. 1 (top/right),
 // flipped by Reverse, or null when the cue is off.
-const CUES = ['pitch', 'pan', 'vol', 'vowel', 'lr'];
+const CUES = ['pitch', 'pan', 'vol', 'vowel', 'lr', 'breath'];
 const axisOf = c => $(c + 'Axis').value;
 const mapped = c => axisOf(c) !== 'off';
 function posToCue(c, p) { // p: screen position on the cue's axis, 0 = left/top
@@ -298,6 +307,11 @@ function voiceDb(v) {
   const u = cuePos('vol', v);
   return u === null ? 0 : -$('volRange').value * (1 - u);
 }
+// Breath cue: 0 = clear voice, 1 = whisper.
+function voiceBreath(v) {
+  const u = cuePos('breath', v);
+  return u === null ? 0 : u * $('breathMax').value;
+}
 const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
 function midiName(m) {
   const r = Math.round(m), cents = Math.round((m - r) * 100);
@@ -314,17 +328,24 @@ function makeVoice(v) {
   const osc = ac.createOscillator(), oscGain = ac.createGain(), gain = ac.createGain();
   gain.gain.value = 0;
   const pan = ac.createStereoPanner();
-  // After the envelope: gain → dry (plain) or formants → wet (vowel, l/r) → level
-  // (volume cue) → pan. Legato notes join at `gain`'s output, on `bus`.
+  // After the envelope: gain → bus → tone → mix → dry (plain) or formants → wet
+  // (vowel, l/r) → level (volume cue) → pan. Legato notes join on `bus`.
+  // Breath: noise → noiseFit (loudness match) → noiseEnv (same envelope as
+  // `gain`) → breath → mix. Legato notes have their own envelopes there too.
   const bus = ac.createGain(), dry = ac.createGain(), wet = ac.createGain(), level = ac.createGain();
-  wet.gain.value = 0;
+  const tone = ac.createGain(), mix = ac.createGain(), breath = ac.createGain();
+  const noise = ac.createBufferSource(), noiseFit = ac.createGain(), noiseEnv = ac.createGain();
+  wet.gain.value = 0; breath.gain.value = 0; noiseEnv.gain.value = 0;
+  noise.buffer = noiseBuffer ??= makeNoise(); noise.loop = true;
   const formants = FORMANT_BW.map(() => { const f = ac.createBiquadFilter(); f.type = 'lowpass'; return f; });
-  osc.connect(oscGain).connect(gain).connect(bus);
-  bus.connect(dry).connect(level);
-  formants.reduce((from, f) => from.connect(f), bus).connect(wet).connect(level);
+  osc.connect(oscGain).connect(gain).connect(bus).connect(tone).connect(mix);
+  noise.connect(noiseFit).connect(noiseEnv).connect(breath).connect(mix);
+  mix.connect(dry).connect(level);
+  formants.reduce((from, f) => from.connect(f), mix).connect(wet).connect(level);
   level.connect(pan).connect(master);
   osc.start();
-  voices[v] = { osc, oscGain, gain, bus, dry, wet, level, formants, pan, held: null };
+  noise.start(0, v === 'line' ? 0 : 2); // apart, so the voices' noises don't match
+  voices[v] = { osc, oscGain, gain, bus, tone, breath, noiseFit, noiseEnv, dry, wet, level, formants, pan, held: null };
   applySound(v);
 }
 let master, trem, lfo, lfoDepth;
@@ -397,33 +418,78 @@ function harmonicAmp(wave, k) {
   if (wave === 'square') return k % 2 ? 1 / k : 0;
   return 1 / k;
 }
-// Gain that gives the filtered sound the same power as the plain one.
-function formantGain(v, fs) {
-  if (!$('vowelLevel').checked) return 1;
-  const f0 = midiToFreq(voiceMidi(v)), wave = $(v + 'Wave').value;
-  let plain = 0, shaped = 0;
-  for (let k = 1; k === 1 || k * f0 < 8000; k++) {
-    let p = harmonicAmp(wave, k) ** 2;
-    plain += p;
-    fs.forEach((f, i) => {
-      const x = k * f0 / f, q = f / FORMANT_BW[i];
-      p /= (1 - x * x) ** 2 + (x / q) ** 2;
-    });
-    shaped += p;
+// Power gain of the formant filters at a frequency.
+const tractPower = (hz, fs) => fs.reduce((p, f, i) => {
+  const x = hz / f, q = f / FORMANT_BW[i];
+  return p / ((1 - x * x) ** 2 + (x / q) ** 2);
+}, 1);
+
+// Breath cue: noise through the same mouth shape, like air rushing through the
+// throat. It is pink noise with the rumble below NOISE_LOW Hz rolled off,
+// scaled to an RMS of 1.
+const NOISE_LOW = 200, noiseWeight = hz => 1 / (1 + (NOISE_LOW / hz) ** 2);
+let noiseBuffer = null;
+function makeNoise() {
+  const n = ac.sampleRate * 4, buf = ac.createBuffer(1, n, ac.sampleRate), x = buf.getChannelData(0);
+  const k = Math.exp(-2 * Math.PI * NOISE_LOW / ac.sampleRate);
+  let b0 = 0, b1 = 0, b2 = 0, low = 0, ss = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1; // white to pink: Paul Kellet's economy filter
+    b0 = 0.99765 * b0 + w * 0.0990460;
+    b1 = 0.96300 * b1 + w * 0.2965164;
+    b2 = 0.57000 * b2 + w * 1.0526913;
+    const pink = b0 + b1 + b2 + w * 0.1848;
+    low = k * low + (1 - k) * pink;
+    x[i] = pink - low;
+    ss += x[i] * x[i];
   }
-  return Math.min(10, Math.sqrt(plain / shaped));
+  const g = 1 / Math.sqrt(ss / n);
+  for (let i = 0; i < n; i++) x[i] *= g;
+  return buf;
+}
+// Average power gain of the formant filters for that noise. Pink noise has
+// equal power per octave, so this averages over evenly spaced log frequency.
+function noiseTractPower(fs) {
+  let sum = 0, total = 0;
+  for (let i = 0; i < 120; i++) {
+    const hz = 20 * Math.pow(1000, i / 119), w = noiseWeight(hz);
+    sum += w * tractPower(hz, fs); total += w;
+  }
+  return sum / total;
 }
 
-// Pan, volume, vowel and l/r follow positions live in both playback modes.
+// Loudness matching for a mouth shape (null = plain). `wet` gives the filtered
+// tone the same power as the plain one; `fit` gives the noise the same power as
+// the tone, so breathiness isn't a volume change.
+const SOUND_RMS = { sine: 0.707, triangle: 0.577, square: 0.848, sawtooth: 0.489 }; // as browsers scale them; samples: 0.6
+function mouthLevels(v, fs) {
+  const f0 = midiToFreq(voiceMidi(v)), wave = $(v + 'Wave').value, fit = SOUND_RMS[wave] ?? 0.6;
+  if (!fs) return { wet: 0, fit };
+  let plain = 0, shaped = 0;
+  for (let k = 1; k === 1 || k * f0 < 8000; k++) {
+    const p = harmonicAmp(wave, k) ** 2;
+    plain += p; shaped += p * tractPower(k * f0, fs);
+  }
+  return {
+    wet: $('vowelLevel').checked ? Math.min(10, Math.sqrt(plain / shaped)) : 1,
+    fit: fit * Math.sqrt(shaped / plain / noiseTractPower(fs)),
+  };
+}
+
+// Every cue but pitch follows positions live in both playback modes.
 function applyCues() {
   if (!ac) return;
   const t = ac.currentTime, set = (param, x) => param.setTargetAtTime(x, t, 0.02);
   for (const v of ['line', 'mouse']) {
-    const voice = voices[v], fs = voiceFormants(v);
+    const voice = voices[v], fs = voiceFormants(v), { wet, fit } = mouthLevels(v, fs);
+    const breath = voiceBreath(v) * Math.PI / 2; // equal-power crossfade
     set(voice.pan.pan, voicePan(v));
     set(voice.level.gain, Math.pow(10, voiceDb(v) / 20));
+    set(voice.tone.gain, Math.cos(breath));
+    set(voice.breath.gain, Math.sin(breath));
     set(voice.dry.gain, fs ? 0 : 1);
-    set(voice.wet.gain, fs ? formantGain(v, fs) : 0);
+    set(voice.wet.gain, wet);
+    set(voice.noiseFit.gain, fit);
     if (fs) voice.formants.forEach((f, i) => {
       set(f.frequency, fs[i]);
       set(f.Q, 20 * Math.log10(fs[i] / FORMANT_BW[i])); // lowpass Q is in dB
@@ -590,7 +656,7 @@ function updateContinuous() {
     const midi = voiceMidi(v);
     voices[v].osc.frequency.setTargetAtTime(midiToFreq(midi), t, glide);
     if (presetOf(v)) holdSample(v, midi, t, glide);
-    voices[v].gain.gain.setTargetAtTime(voiceVol(v), t, 0.015);
+    for (const env of [voices[v].gain, voices[v].noiseEnv]) env.gain.setTargetAtTime(voiceVol(v), t, 0.015);
   }
 }
 
@@ -643,9 +709,15 @@ function scheduleLegatoNote(v, midi, vol, t0, t1, prev) {
   }
   if (!srcs.length) return null;
   env.connect(voice.bus);
-  const note = { env, srcs };
+  // The breath noise never stops, so notes share it and equal-gain fades join.
+  const noiseEnv = ac.createGain();
+  noiseEnv.gain.value = 0;
+  noiseEnv.gain.setValueCurveAtTime(fadeCurve(vol, true, false), a, XFADE);
+  noiseEnv.gain.setValueCurveAtTime(fadeCurve(vol, false, false), t1 - XFADE / 2, XFADE);
+  voice.noiseFit.connect(noiseEnv).connect(voice.breath);
+  const note = { envs: [env, noiseEnv], srcs };
   for (const src of srcs) src.stop(t1 + XFADE / 2 + 0.01);
-  srcs[0].onended = () => { legatoNotes.delete(note); env.disconnect(); };
+  srcs[0].onended = () => { legatoNotes.delete(note); env.disconnect(); voice.noiseFit.disconnect(noiseEnv); noiseEnv.disconnect(); };
   legatoNotes.add(note);
   return ref;
 }
@@ -658,7 +730,7 @@ function scheduler() {
     for (const v of voicesForBeat(beatIndex)) {
       const vol = voiceVol(v);
       if (vol <= 0) continue;
-      const { osc, gain } = voices[v], p = presetOf(v), midi = voiceMidi(v);
+      const { osc, gain, noiseEnv } = voices[v], p = presetOf(v), midi = voiceMidi(v);
       if (legato) {
         // Follow this voice's previous note if it had one, else the other voice's.
         const prev = prevBeatNotes[v] ?? Object.values(prevBeatNotes)[0];
@@ -670,11 +742,11 @@ function scheduler() {
       } else {
         osc.frequency.setValueAtTime(midiToFreq(midi), nextBeatTime);
       }
-      if (!legato) {
-        gain.gain.setValueAtTime(0, nextBeatTime);
-        gain.gain.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
-        gain.gain.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
-        gain.gain.linearRampToValueAtTime(0, nextBeatTime + dur);
+      if (!legato) for (const env of [gain.gain, noiseEnv.gain]) {
+        env.setValueAtTime(0, nextBeatTime);
+        env.linearRampToValueAtTime(vol, nextBeatTime + 0.01);
+        env.setValueAtTime(vol, nextBeatTime + Math.max(0.011, dur - 0.03));
+        env.linearRampToValueAtTime(0, nextBeatTime + dur);
       }
       flashes.push({ voice: v, start: nextBeatTime, end: nextBeatTime + dur });
     }
@@ -706,14 +778,18 @@ function silenceAll() {
   if (!ac) return;
   const t = ac.currentTime;
   for (const [name, v] of Object.entries(voices)) {
-    v.gain.gain.cancelScheduledValues(t);
     v.osc.frequency.cancelScheduledValues(t);
-    v.gain.gain.setTargetAtTime(0, t, 0.01);
+    for (const env of [v.gain, v.noiseEnv]) {
+      env.gain.cancelScheduledValues(t);
+      env.gain.setTargetAtTime(0, t, 0.01);
+    }
     releaseHeld(name);
   }
   for (const n of legatoNotes) {
-    n.env.gain.cancelScheduledValues(t);
-    n.env.gain.setTargetAtTime(0, t, 0.01);
+    for (const env of n.envs) {
+      env.gain.cancelScheduledValues(t);
+      env.gain.setTargetAtTime(0, t, 0.01);
+    }
     for (const src of n.srcs) src.stop(t + 0.1);
   }
   legatoNotes.clear();
@@ -769,7 +845,7 @@ function edgeLabel(axis, end) { // end: 0 = left/top, 1 = right/bottom
   const names = {
     pitch: ['low pitch', 'high pitch'], pan: ['left ear', 'right ear'], vol: ['quiet', 'loud'],
     vowel: [$('vowelA'), $('vowelB')].map(s => `“${s.selectedOptions[0].text.split(' ')[0]}”`),
-    lr: ['“l” sound', '“r” sound'],
+    lr: ['“l” sound', '“r” sound'], breath: ['clear', 'breathy'],
   };
   return CUES.filter(c => axisOf(c) === axis).map(c => names[c][Math.round(posToCue(c, end))]).join(', ');
 }
@@ -854,6 +930,7 @@ function draw() {
     if (mapped('vol')) parts.push(`${voiceDb(v).toFixed(1)} dB`);
     if (mapped('vowel')) parts.push(`vowel ${Math.round(cuePos('vowel', v) * 100)}%`);
     if (mapped('lr')) parts.push(`l→r ${Math.round(cuePos('lr', v) * 100)}%`);
+    if (mapped('breath')) parts.push(`breath ${Math.round(voiceBreath(v) * 100)}%`);
     return parts.join(' · ');
   };
   let html = `<div><span class="sw" style="background:${colLine}"></span>Target: ${describe('line')}</div>`;
@@ -864,6 +941,7 @@ function draw() {
     if (mapped('vol')) diffs.push(`${signed(voiceDb('mouse') - voiceDb('line'), 1)} dB`);
     if (mapped('vowel')) diffs.push(`vowel ${signed(100 * (cuePos('vowel', 'mouse') - cuePos('vowel', 'line')), 0)}%`);
     if (mapped('lr')) diffs.push(`l→r ${signed(100 * (cuePos('lr', 'mouse') - cuePos('lr', 'line')), 0)}%`);
+    if (mapped('breath')) diffs.push(`breath ${signed(100 * (voiceBreath('mouse') - voiceBreath('line')), 0)}%`);
     if (diffs.length) html += `<div style="color:${muted}">Difference: ${diffs.join(' · ')}</div>`;
     if (mapped('pitch')) html += `<div style="color:${muted}">Acoustic beating: ${Math.abs(midiToFreq(voiceMidi('mouse')) - midiToFreq(voiceMidi('line'))).toFixed(1)} Hz</div>`;
     const cue = beatCue();
@@ -975,6 +1053,7 @@ function bindOutputs() {
     lo: v => midiName(+v), hi: v => midiName(+v), fixedNote: v => midiName(+v),
     volRange: v => `${v} dB`,
     lrMix: v => Math.round(v * 100) + '%',
+    breathMax: v => Math.round(v * 100) + '%',
     panRange: v => Math.round(v * 100) + '%',
     beatRate: v => `${v} Hz/st`, beatWindow: v => `${v} st`, beatDepth: v => Math.round(v * 100) + '%',
   };
@@ -1003,7 +1082,7 @@ for (const id of ['lineOn', 'mouseOn', 'mouseWhen', 'lineVol', 'mouseVol', 'glid
   $(id).addEventListener('input', updateContinuous);
 for (const v of ['line', 'mouse'])
   $(v + 'Wave').addEventListener('change', () => { delete pendingWave[v]; applySound(v); updatePanel(); moved(); });
-for (const id of ['lo', 'hi', 'snap', 'fixedNote', 'stereo', 'panRef', 'panRange', 'volRange', 'vowelA', 'vowelB', 'vowelLevel', 'lrMix'])
+for (const id of ['lo', 'hi', 'snap', 'fixedNote', 'stereo', 'panRef', 'panRange', 'volRange', 'vowelA', 'vowelB', 'vowelLevel', 'lrMix', 'breathMax'])
   $(id).addEventListener('input', moved);
 for (const c of CUES) for (const id of [c + 'Axis', c + 'Rev'])
   $(id).addEventListener('input', () => { updatePanel(); moved(); });

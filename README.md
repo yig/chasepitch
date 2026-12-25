@@ -11,7 +11,7 @@ Part of the ShapeSonic2 demos.
 
 - [Relative pitch](https://yig.github.io/chasepitch/): match a line's pitch.
 - [Pitch + pan](https://yig.github.io/chasepitch/xy.html): find a point by pitch and stereo position.
-- [Mapped cues](https://yig.github.io/chasepitch/map.html): choose what each direction sounds like, from pitch, pan, volume, vowel and L to R.
+- [Mapped cues](https://yig.github.io/chasepitch/map.html): choose what each direction sounds like, from pitch, pan, volume, vowel, L to R and breathiness.
 
 Headphones are best for anything that uses stereo.
 
@@ -72,6 +72,7 @@ cues can share a direction. Each mapped cue has its own settings, including
 | Volume | Range in dB between the quiet and loud ends. |
 | Vowel | The vowel at each end, and **Even out loudness**, which keeps vowel changes from also being volume changes. |
 | L to R | Glides from an l to an r. Also uses **Even out loudness**. With Vowel on, **Strength** sets how far it overrides the vowel. |
+| Breathiness | From a clear voice toward a whisper. **Most breath** sets how far it goes: at 100% the note becomes pure whisper and its pitch is gone. |
 
 L to R and Vowel only partly conflict. The ear tells l from r mostly by the
 third resonance of the mouth (high for l, low for r), and tells vowels apart
